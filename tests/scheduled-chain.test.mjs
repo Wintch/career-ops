@@ -44,9 +44,9 @@ function fakeRunner(root, handlers = {}) {
 }
 
 test('parseArgs reads the opt-in steps and the per-step timeout, and refuses anything else', () => {
-  assert.deepEqual(parseArgs([]), { withNavent: false, withLiveness: false, livenessMinScore: null, stepTimeoutSec: 0, help: false });
+  assert.deepEqual(parseArgs([]), { withNavent: false, parallelNavent: false, withLiveness: false, livenessMinScore: null, stepTimeoutSec: 0, help: false });
   assert.deepEqual(parseArgs(['--with-navent', '--with-liveness', '--step-timeout', '90']),
-    { withNavent: true, withLiveness: true, livenessMinScore: null, stepTimeoutSec: 90, help: false });
+    { withNavent: true, parallelNavent: false, withLiveness: true, livenessMinScore: null, stepTimeoutSec: 90, help: false });
   assert.equal(parseArgs(['--step-timeout=30']).stepTimeoutSec, 30);
   assert.throws(() => parseArgs(['--step-timeout', 'soon']), /seconds/);
   assert.throws(() => parseArgs(['--headed-fallback']), /unknown argument/);
@@ -275,6 +275,46 @@ test('appendTimingRow upgrades an older, shorter header in place and keeps the o
     writeFileSync(file, 'something\telse\n');
     appendTimingRow(file, 'x');
     assert.equal(readFileSync(file, 'utf8'), 'something\telse\nx\n', 'an unrelated header is left alone');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('--parallel-navent needs --with-navent', () => {
+  assert.equal(parseArgs(['--with-navent', '--parallel-navent']).parallelNavent, true);
+  assert.equal(parseArgs(['--with-navent']).parallelNavent, false);
+  assert.throws(() => parseArgs(['--parallel-navent']), /requires --with-navent/);
+});
+
+test('runChain with parallelNavent starts navent beside the scan and keeps the summary in plan order', async () => {
+  const root = tempRoot();
+  try {
+    const events = [];
+    const gates = {};
+    const run = (step) => new Promise((resolve) => {
+      events.push(`start:${step.name}`);
+      const finish = () => { events.push(`end:${step.name}`); resolve(ok(step.name === 'navent' ? 'Navigations:        30 (cap 40)\nNew offers:         2\n' : step.name === 'closing' ? '{"closingSoon":[],"overdue":[]}' : '')); };
+      if (step.name === 'scan' || step.name === 'navent') gates[step.name] = finish;
+      else finish();
+      // Both network scans must be running before either is allowed to end.
+      if (gates.scan && gates.navent) { gates.navent(); gates.scan(); }
+    });
+    const s = await runChain({ root, withNavent: true, parallelNavent: true, withLiveness: true, run });
+    assert.equal(s.parallelNavent, true);
+    assert.deepEqual(s.steps.map((x) => x.name), ['scan', 'navent', 'liveness', 'closing']);
+    assert.deepEqual(events.slice(0, 2).sort(), ['start:navent', 'start:scan'], 'both start before either ends');
+    assert.ok(events.indexOf('start:liveness') > events.indexOf('end:scan'), 'liveness waits for the scan');
+    assert.ok(events.indexOf('start:liveness') > events.indexOf('end:navent'), 'liveness waits for navent');
+    assert.equal(s.newAdded.navent, 2);
+    assert.equal(s.work.naventNavigations, 30);
+    const cols = TIMINGS_HEADER.trim().split('\t');
+    const at = (sum) => Object.fromEntries(cols.map((c, i) => [c, buildTimingRow(sum, null).split('\t')[i]]));
+    assert.equal(at(s).navent_mode, 'parallel');
+
+    const seq = await runChain({ root, withNavent: true, run: async (step) => ok(step.name === 'closing' ? '{"closingSoon":[],"overdue":[]}' : '') });
+    assert.equal(at(seq).navent_mode, 'sequential');
+    const none = await runChain({ root, run: async (step) => ok(step.name === 'closing' ? '{"closingSoon":[],"overdue":[]}' : '') });
+    assert.equal(at(none).navent_mode, '', 'navent did not run');
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

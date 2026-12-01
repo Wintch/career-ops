@@ -92,6 +92,16 @@ JSON summary on stdout:
   `check-liveness.mjs --no-fallback --tracker --status=Evaluated,Applied` with
   `--with-liveness`; then `closing-soon.mjs`. No step opens a visible browser or
   calls a model.
+- `--parallel-navent` (with `--with-navent`) starts `scan-navent.mjs` together with
+  `scan.mjs` instead of after it. They read different hosts and write
+  `data/pipeline.md` and `data/scan-history.tsv` only under the pipeline lock, so
+  the result is the same; the run is shorter by about the shorter of the two steps.
+  Liveness still waits for both, because it reads the same ATS hosts as the scan.
+- Each run appends one row to `data/run-timings.tsv`: seconds per step and in total,
+  plus the work behind them (postings the scan verified, Navent pages opened, the
+  liveness `--min-score` and postings checked, and whether Navent ran `parallel` or
+  `sequential`). Compare runs on `total_s` when Navent ran in parallel, since its
+  seconds overlap the scan's.
 - The summary carries `newAdded` per scanner, `pendingInbox` (unchecked lines in
   `data/pipeline.md`), `expired` (tracker postings found closed), `closingSoon` /
   `overdue`, and one entry per step with `ok`, `exitCode`, `seconds`, and a short

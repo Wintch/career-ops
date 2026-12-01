@@ -5,6 +5,7 @@
 //
 //   node scheduled-chain.mjs                                  # scan.mjs --verify only
 //   node scheduled-chain.mjs --with-navent --with-liveness    # + Bumeran/ZonaJobs, + tracker liveness
+//   node scheduled-chain.mjs --with-navent --parallel-navent  # Navent runs beside the scan, not after it
 //   node scheduled-chain.mjs --step-timeout 1500              # kill any step that runs past 25 min
 //   node scheduled-chain.mjs --with-liveness --liveness-min-score 3.5
 //                                     # liveness skips Evaluated rows below 3.5 (a nightly run);
@@ -18,6 +19,9 @@
 //   3. liveness  node check-liveness.mjs --no-fallback --tracker --status=Evaluated,Applied
 //                [--min-score=N]                                         (--with-liveness)
 //   4. closing   node closing-soon.mjs                                   (always; no network)
+// With --parallel-navent, step 2 starts together with step 1 (they read different
+// hosts and write only through pipeline-lock.mjs; see runChain), and step 3 waits
+// for both. Off by default.
 //
 // Headless and zero-token by construction: no step can open a visible browser
 // (`--no-fallback` is fixed, `scan.mjs --headed-fallback` is never passed) and no
@@ -58,7 +62,7 @@ const CODE_ROOT = dirname(fileURLToPath(import.meta.url));
 const LIVENESS_STATUSES = 'Evaluated,Applied';
 const TAIL_LINES = 8;
 
-const USAGE = `Usage: node scheduled-chain.mjs [--with-navent] [--with-liveness [--liveness-min-score <0-5>]] [--step-timeout <seconds>]
+const USAGE = `Usage: node scheduled-chain.mjs [--with-navent [--parallel-navent]] [--with-liveness [--liveness-min-score <0-5>]] [--step-timeout <seconds>]
 
 Runs scan.mjs --verify, then optionally scan-navent.mjs and
 check-liveness.mjs --no-fallback --tracker --status=${LIVENESS_STATUSES} [--min-score=N],
@@ -67,13 +71,14 @@ Exit 2 only on a total outage; a busy lock prints {"status":"busy"} and exits 0.
 
 /**
  * @param {string[]} argv
- * @returns {{withNavent: boolean, withLiveness: boolean, livenessMinScore: number | null, stepTimeoutSec: number, help: boolean}}
+ * @returns {{withNavent: boolean, parallelNavent: boolean, withLiveness: boolean, livenessMinScore: number | null, stepTimeoutSec: number, help: boolean}}
  */
 export function parseArgs(argv) {
-  const opts = { withNavent: false, withLiveness: false, livenessMinScore: null, stepTimeoutSec: 0, help: false };
+  const opts = { withNavent: false, parallelNavent: false, withLiveness: false, livenessMinScore: null, stepTimeoutSec: 0, help: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--with-navent') opts.withNavent = true;
+    else if (a === '--parallel-navent') opts.parallelNavent = true;
     else if (a === '--with-liveness') opts.withLiveness = true;
     else if (a === '--help' || a === '-h') opts.help = true;
     else if (a === '--step-timeout' || a.startsWith('--step-timeout=')) {
@@ -89,6 +94,7 @@ export function parseArgs(argv) {
     } else throw new Error(`unknown argument: ${a}`);
   }
   if (opts.livenessMinScore !== null && !opts.withLiveness) throw new Error('--liveness-min-score requires --with-liveness');
+  if (opts.parallelNavent && !opts.withNavent) throw new Error('--parallel-navent requires --with-navent');
   return opts;
 }
 
@@ -191,7 +197,7 @@ export function parseLivenessExpired(stdout) {
 // Columns are only ever appended at the end: appendTimingRow upgrades an older
 // header in place, and the rows written under it keep their meaning.
 export const TIMINGS_HEADER = 'started_at\tstatus\ttotal_s\tscan_s\tnavent_s\tliveness_s\tclosing_s\tcompanies\tfound\tnew_added\tpending_inbox\tfailed_steps'
-  + '\tscan_verified\tnavent_navigations\tliveness_min_score\tliveness_checked\tliveness_via_api\n';
+  + '\tscan_verified\tnavent_navigations\tliveness_min_score\tliveness_checked\tliveness_via_api\tnavent_mode\n';
 
 /**
  * The last data row of scan-runs.tsv as {column: value}, or null when there is
@@ -212,7 +218,7 @@ export function lastScanRunRow(text, sinceIso) {
 /**
  * One run-timings.tsv line (no trailing newline). Seconds are blank for a step
  * that did not run, so "skipped" and "took 0 s" stay different.
- * @param {{startedAt: string, finishedAt: string, status: string, steps: Array<{name: string, ok: boolean, seconds: number}>, newAddedTotal: number, pendingInbox: number,
+ * @param {{startedAt: string, finishedAt: string, status: string, steps: Array<{name: string, ok: boolean, seconds: number}>, newAddedTotal: number, pendingInbox: number, parallelNavent?: boolean,
  *          work?: {scanVerified?: number | null, naventNavigations?: number | null, livenessMinScore?: number | null, livenessChecked?: number | null, livenessViaApi?: number | null}}} summary
  * @param {Record<string, string> | null} scanRow
  */
@@ -235,6 +241,9 @@ export function buildTimingRow(summary, scanRow) {
     // apart from "liveness did not run".
     ran('liveness') ? (work.livenessMinScore ?? 'all') : '',
     num(work.livenessChecked), num(work.livenessViaApi),
+    // With navent running beside the scan, scan_s and navent_s overlap and only
+    // total_s says what the run cost; this column keeps the two kinds apart.
+    ran('navent') ? (summary.parallelNavent ? 'parallel' : 'sequential') : '',
   ].join('\t');
 }
 
@@ -316,10 +325,18 @@ export function runNodeScript(step, { timeoutMs }) {
 
 /**
  * Run the chain and build the summary. `run` is injectable for tests.
- * @param {{root: string, pipelinePath?: string, withNavent?: boolean, withLiveness?: boolean, livenessMinScore?: number | null, stepTimeoutSec?: number,
+ * With `parallelNavent`, scan-navent.mjs starts together with scan.mjs instead of
+ * after it. They read different hosts (Navent only Bumeran/ZonaJobs, which no
+ * portals.yml board uses), both write pipeline.md and scan-history.tsv only
+ * through pipeline-lock.mjs, and neither dedups against what the other adds in
+ * the same run: scan.mjs freezes its dedup snapshot at start and Navent's
+ * company+role keys are per run, so the order never changed what either finds.
+ * Every later step still waits for both. The summary keeps the steps in plan
+ * order, so readers see the same shape either way.
+ * @param {{root: string, pipelinePath?: string, withNavent?: boolean, parallelNavent?: boolean, withLiveness?: boolean, livenessMinScore?: number | null, stepTimeoutSec?: number,
  *          run?: typeof runNodeScript, now?: () => Date}} opts
  */
-export async function runChain({ root, pipelinePath, withNavent = false, withLiveness = false, livenessMinScore = null, stepTimeoutSec = 0, run = runNodeScript, now = () => new Date() }) {
+export async function runChain({ root, pipelinePath, withNavent = false, parallelNavent = false, withLiveness = false, livenessMinScore = null, stepTimeoutSec = 0, run = runNodeScript, now = () => new Date() }) {
   const pipeline = pipelinePath || join(root, 'data', 'pipeline.md');
   const scanRuns = join(root, 'data', 'scan-runs.tsv');
   const read = (p) => (existsSync(p) ? readFileSync(p, 'utf8') : '');
@@ -329,6 +346,7 @@ export async function runChain({ root, pipelinePath, withNavent = false, withLiv
   const summary = {
     status: 'ok',
     startedAt,
+    parallelNavent: Boolean(withNavent && parallelNavent),
     finishedAt: '',
     newAdded: { scan: null, navent: null },
     newAddedTotal: 0,
@@ -348,9 +366,15 @@ export async function runChain({ root, pipelinePath, withNavent = false, withLiv
   };
 
   const networkOk = [];
-  for (const step of planSteps({ withNavent, withLiveness, livenessMinScore })) {
-    const runsBefore = step.name === 'scan' ? read(scanRuns) : '';
-    const r = await run(step, { timeoutMs: stepTimeoutSec * 1000 });
+  const steps = planSteps({ withNavent, withLiveness, livenessMinScore });
+  const runsBefore = read(scanRuns);
+  const timeoutMs = stepTimeoutSec * 1000;
+  // The Navent run started early, beside the scan; its step below awaits it.
+  const early = summary.parallelNavent
+    ? new Map(steps.filter((st) => st.name === 'navent').map((st) => [st.name, run(st, { timeoutMs })]))
+    : new Map();
+  for (const step of steps) {
+    const r = await (early.get(step.name) ?? run(step, { timeoutMs }));
     const failed = stepFailed(step.name, r);
     const entry = { name: step.name, ok: !failed, exitCode: r.code, signal: r.signal ?? null, timedOut: r.timedOut, seconds: Math.round(r.ms / 100) / 10 };
     if (failed) entry.stderrTail = tail(r.stderr) || tail(r.stdout);
