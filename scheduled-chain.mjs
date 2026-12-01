@@ -30,7 +30,11 @@
 //
 // Every real run also appends one row to data/run-timings.tsv (see TIMINGS_HEADER):
 // seconds per step plus how many companies the scan covered and how many postings it
-// read. A schedule suggestion should come from these rows, not from a guess.
+// read, and the work behind each step's seconds: postings scan.mjs verified, pages
+// scan-navent.mjs opened, the liveness --min-score and how many postings it checked
+// (and how many of those an API answered). Without them a step's seconds cannot be
+// compared across runs. A schedule suggestion should come from these rows, not
+// from a guess.
 //
 // Exit code: 2 only when every network step that ran failed (a total outage:
 // scan.mjs exits 2 when no target could be read). One failed step among working
@@ -38,7 +42,7 @@
 // means it found expired or uncertain postings, which is a result, not a failure.
 
 import { spawn } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getCareerOpsRoot } from './path-resolver.mjs';
@@ -134,6 +138,39 @@ export function parseNaventNew(stdout) {
 }
 
 /**
+ * How many new postings scan.mjs sent to liveness verification. scan.mjs prints
+ * the "Verifying liveness of N new offer(s)" line only when N > 0, so a scan that
+ * finished without it verified none; a failed scan without it is unknown (null).
+ * @param {string} stdout
+ * @param {boolean} finished whether the scan step exited cleanly
+ * @returns {number | null}
+ */
+export function parseScanVerified(stdout, finished) {
+  const m = typeof stdout === 'string' ? stdout.match(/^Verifying liveness of (\d+) new offer/m) : null;
+  if (m) return Number(m[1]);
+  return finished ? 0 : null;
+}
+
+/** The "Navigations: N (cap M)" count scan-navent.mjs prints, or null. */
+export function parseNaventNavigations(stdout) {
+  const m = typeof stdout === 'string' ? stdout.match(/^Navigations:\s+(\d+)/m) : null;
+  return m ? Number(m[1]) : null;
+}
+
+/**
+ * check-liveness.mjs's closing "Results:" line as {checked, viaApi}, or null.
+ * @param {string} stdout
+ * @returns {{checked: number, viaApi: number} | null}
+ */
+export function parseLivenessResults(stdout) {
+  const m = typeof stdout === 'string'
+    ? stdout.match(/^Results: (\d+) active\s+(\d+) expired\s+(\d+) uncertain\s+\((\d+) via API/m)
+    : null;
+  if (!m) return null;
+  return { checked: Number(m[1]) + Number(m[2]) + Number(m[3]), viaApi: Number(m[4]) };
+}
+
+/**
  * Expired postings from check-liveness.mjs output: the `❌ expired` lines, each
  * with its tracker label and the indented reason line that follows it.
  * @param {string} stdout
@@ -151,7 +188,10 @@ export function parseLivenessExpired(stdout) {
   return out;
 }
 
-export const TIMINGS_HEADER = 'started_at\tstatus\ttotal_s\tscan_s\tnavent_s\tliveness_s\tclosing_s\tcompanies\tfound\tnew_added\tpending_inbox\tfailed_steps\n';
+// Columns are only ever appended at the end: appendTimingRow upgrades an older
+// header in place, and the rows written under it keep their meaning.
+export const TIMINGS_HEADER = 'started_at\tstatus\ttotal_s\tscan_s\tnavent_s\tliveness_s\tclosing_s\tcompanies\tfound\tnew_added\tpending_inbox\tfailed_steps'
+  + '\tscan_verified\tnavent_navigations\tliveness_min_score\tliveness_checked\tliveness_via_api\n';
 
 /**
  * The last data row of scan-runs.tsv as {column: value}, or null when there is
@@ -172,7 +212,8 @@ export function lastScanRunRow(text, sinceIso) {
 /**
  * One run-timings.tsv line (no trailing newline). Seconds are blank for a step
  * that did not run, so "skipped" and "took 0 s" stay different.
- * @param {{startedAt: string, finishedAt: string, status: string, steps: Array<{name: string, ok: boolean, seconds: number}>, newAddedTotal: number, pendingInbox: number}} summary
+ * @param {{startedAt: string, finishedAt: string, status: string, steps: Array<{name: string, ok: boolean, seconds: number}>, newAddedTotal: number, pendingInbox: number,
+ *          work?: {scanVerified?: number | null, naventNavigations?: number | null, livenessMinScore?: number | null, livenessChecked?: number | null, livenessViaApi?: number | null}}} summary
  * @param {Record<string, string> | null} scanRow
  */
 export function buildTimingRow(summary, scanRow) {
@@ -182,17 +223,42 @@ export function buildTimingRow(summary, scanRow) {
   };
   const total = Math.max(0, Math.round((Date.parse(summary.finishedAt) - Date.parse(summary.startedAt)) / 100) / 10);
   const failed = summary.steps.filter((x) => !x.ok).map((x) => x.name).join(',');
+  const work = summary.work ?? {};
+  const ran = (name) => summary.steps.some((x) => x.name === name);
+  const num = (v) => (Number.isFinite(v) ? String(v) : '');
   return [
     summary.startedAt, summary.status, String(Number.isFinite(total) ? total : ''),
     secs('scan'), secs('navent'), secs('liveness'), secs('closing'),
     scanRow?.companies ?? '', scanRow?.found ?? '', String(summary.newAddedTotal), String(summary.pendingInbox), failed,
+    num(work.scanVerified), num(work.naventNavigations),
+    // "all" says liveness ran with no --min-score, which a blank could not tell
+    // apart from "liveness did not run".
+    ran('liveness') ? (work.livenessMinScore ?? 'all') : '',
+    num(work.livenessChecked), num(work.livenessViaApi),
   ].join('\t');
 }
 
-/** @param {string} filePath @param {string} row */
+/**
+ * Append one row, writing the header on first use. A file whose header is an
+ * older, shorter TIMINGS_HEADER (columns are only ever added at the end) gets
+ * its header line replaced first, so its old rows just read blank in the new
+ * columns. Any other header is left alone.
+ * @param {string} filePath @param {string} row
+ */
 export function appendTimingRow(filePath, row) {
   mkdirSync(dirname(filePath), { recursive: true });
   if (!existsSync(filePath)) writeFileSync(filePath, TIMINGS_HEADER, 'utf8');
+  else {
+    const text = readFileSync(filePath, 'utf8');
+    const nl = text.indexOf('\n');
+    const head = nl < 0 ? text : text.slice(0, nl);
+    const want = TIMINGS_HEADER.trimEnd();
+    if (head !== want && head.length > 0 && want.startsWith(`${head}\t`)) {
+      const tmp = `${filePath}.tmp-${process.pid}`;
+      writeFileSync(tmp, want + (nl < 0 ? '\n' : text.slice(nl)), 'utf8');
+      renameSync(tmp, filePath);
+    }
+  }
   appendFileSync(filePath, `${row}\n`, 'utf8');
 }
 
@@ -271,6 +337,13 @@ export async function runChain({ root, pipelinePath, withNavent = false, withLiv
     expired: [],
     closingSoon: [],
     overdue: [],
+    work: {
+      scanVerified: null,
+      naventNavigations: null,
+      livenessMinScore: withLiveness ? livenessMinScore : null,
+      livenessChecked: null,
+      livenessViaApi: null,
+    },
     steps: [],
   };
 
@@ -284,9 +357,18 @@ export async function runChain({ root, pipelinePath, withNavent = false, withLiv
     summary.steps.push(entry);
     if (step.network) networkOk.push(!failed);
 
-    if (step.name === 'scan') summary.newAdded.scan = newAddedFromScanRuns(runsBefore, read(scanRuns));
-    else if (step.name === 'navent') summary.newAdded.navent = parseNaventNew(r.stdout);
-    else if (step.name === 'liveness') summary.expired = parseLivenessExpired(r.stdout);
+    if (step.name === 'scan') {
+      summary.newAdded.scan = newAddedFromScanRuns(runsBefore, read(scanRuns));
+      summary.work.scanVerified = parseScanVerified(r.stdout, !failed);
+    } else if (step.name === 'navent') {
+      summary.newAdded.navent = parseNaventNew(r.stdout);
+      summary.work.naventNavigations = parseNaventNavigations(r.stdout);
+    } else if (step.name === 'liveness') {
+      summary.expired = parseLivenessExpired(r.stdout);
+      const res = parseLivenessResults(r.stdout);
+      summary.work.livenessChecked = res?.checked ?? null;
+      summary.work.livenessViaApi = res?.viaApi ?? null;
+    }
     else if (step.name === 'closing' && !failed) {
       try {
         const report = JSON.parse(r.stdout);

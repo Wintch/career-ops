@@ -379,7 +379,7 @@ Built and pushed to `fork/integration` (suite 20783 passing, 0 failing):
 | --- | --- | --- |
 | Tagged employer catalog | `templates/portals.example.yml` | 288 entries carry `tags: {regions, sectors, remote}`; Brazil has only 7, so the next country is mostly loading employers |
 | Employer and role selection | `select-portals.mjs`, `templates/role-families.yml` | additive by default, never deletes, keeps a `.bak`; 13 role families, English and Spanish |
-| Run timings | `scheduled-chain.mjs` writes `data/run-timings.tsv` | one row per chain run; the 2026-11-05 baseline is seeded |
+| Run timings | `scheduled-chain.mjs` writes `data/run-timings.tsv` | one row per chain run; the 2026-11-05 baseline is seeded; since 2026-12-01 each row also carries the work behind the seconds (scan_verified, navent_navigations, liveness_min_score, liveness_checked, liveness_via_api), and an older header is upgraded in place |
 | Shared fetch store | `providers/_http-cache.mjs`, `scan.mjs`, `union-portals.mjs` | `CAREER_OPS_HTTP_CACHE_DIR`, `_ONLY`, `_STORE_NO_STORE`; contract in `docs/SHARED_FETCH.md` |
 | Postings pool | `lib/postings-pool.mjs`, `scan-ats-full.mjs --pool`, `pool-derive.mjs` | records what a sweep reads before any filter; a person's list in 0.2 s |
 

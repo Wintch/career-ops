@@ -13,6 +13,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const { parseArgs, planSteps, countPending, newAddedFromScanRuns, parseNaventNew, parseLivenessExpired, runChain,
+  parseScanVerified, parseNaventNavigations, parseLivenessResults,
   lastScanRunRow, buildTimingRow, appendTimingRow, TIMINGS_HEADER } =
   await import(pathToFileURL(join(ROOT, 'scheduled-chain.mjs')).href);
 const { tryAcquireDirLockSync, releaseOrWarn } = await import(pathToFileURL(join(ROOT, 'lib/dir-lock.mjs')).href);
@@ -210,6 +211,70 @@ test('appendTimingRow writes the header once and appends', () => {
     assert.equal(lines.length, 3);
     assert.equal(lines[0] + '\n', TIMINGS_HEADER);
     assert.deepEqual(lines.slice(1), ['a\tb', 'c\td']);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('the work parsers read the lines each script prints', () => {
+  assert.equal(parseScanVerified('x\nVerifying liveness of 12 new offer(s) via API, with sequential Playwright fallback...\n', true), 12);
+  assert.equal(parseScanVerified('no new offers\n', true), 0, 'a clean scan without the line verified none');
+  assert.equal(parseScanVerified('crashed\n', false), null, 'a failed scan without the line is unknown');
+  assert.equal(parseNaventNavigations('Navigations:        34 (cap 40)\nTotal found: 9\n'), 34);
+  assert.equal(parseNaventNavigations(''), null);
+  assert.deepEqual(parseLivenessResults('\nResults: 50 active  3 expired  2 uncertain  (41 via API, no browser)\n'), { checked: 55, viaApi: 41 });
+  assert.equal(parseLivenessResults('nothing'), null);
+});
+
+test('runChain records the work behind each step and buildTimingRow writes it', async () => {
+  const root = tempRoot();
+  try {
+    const out = {
+      scan: 'Verifying liveness of 7 new offer(s) via API, with sequential Playwright fallback...\n',
+      navent: 'Navigations:        31 (cap 40)\nNew offers:         2\n',
+      liveness: 'Results: 20 active  1 expired  0 uncertain  (15 via API, no browser)\n',
+      closing: '{"closingSoon":[],"overdue":[]}',
+    };
+    const run = async (step) => ok(out[step.name]);
+    const s = await runChain({ root, withNavent: true, withLiveness: true, livenessMinScore: 3, run });
+    assert.deepEqual(s.work, { scanVerified: 7, naventNavigations: 31, livenessMinScore: 3, livenessChecked: 21, livenessViaApi: 15 });
+    const cols = TIMINGS_HEADER.trim().split('\t');
+    const cells = buildTimingRow(s, null).split('\t');
+    assert.equal(cells.length, cols.length);
+    const at = Object.fromEntries(cols.map((c, i) => [c, cells[i]]));
+    assert.equal(at.scan_verified, '7');
+    assert.equal(at.navent_navigations, '31');
+    assert.equal(at.liveness_min_score, '3');
+    assert.equal(at.liveness_checked, '21');
+    assert.equal(at.liveness_via_api, '15');
+
+    const all = await runChain({ root, withLiveness: true, run });
+    const atAll = Object.fromEntries(cols.map((c, i) => [c, buildTimingRow(all, null).split('\t')[i]]));
+    assert.equal(atAll.liveness_min_score, 'all', 'no --min-score is written as "all", not blank');
+    assert.equal(atAll.navent_navigations, '', 'navent did not run');
+
+    const none = await runChain({ root, run });
+    const atNone = Object.fromEntries(cols.map((c, i) => [c, buildTimingRow(none, null).split('\t')[i]]));
+    assert.equal(atNone.liveness_min_score, '', 'liveness did not run');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('appendTimingRow upgrades an older, shorter header in place and keeps the old rows', () => {
+  const root = tempRoot();
+  try {
+    const file = join(root, 'data', 'run-timings.tsv');
+    const oldHeader = TIMINGS_HEADER.trimEnd().split('\t').slice(0, 12).join('\t');
+    writeFileSync(file, `${oldHeader}\nold\trow\n`);
+    appendTimingRow(file, 'new\trow');
+    const lines = readFileSync(file, 'utf8').split('\n').filter(Boolean);
+    assert.equal(lines[0] + '\n', TIMINGS_HEADER);
+    assert.deepEqual(lines.slice(1), ['old\trow', 'new\trow']);
+
+    writeFileSync(file, 'something\telse\n');
+    appendTimingRow(file, 'x');
+    assert.equal(readFileSync(file, 'utf8'), 'something\telse\nx\n', 'an unrelated header is left alone');
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
