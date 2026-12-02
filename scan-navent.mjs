@@ -621,7 +621,7 @@ async function main(args) {
   let navigations = 0;
   let stopped = null;
 
-  const { chromium } = await import('playwright');
+  const { chromium } = await import('./lib/hardened-chromium.mjs');
   const browser = await chromium.launch({ headless: true });
   const context = await browser.newContext({
     userAgent: DEFAULT_USER_AGENT,

@@ -109,7 +109,7 @@ export default {
   },
 };
 
-const text = (/** @type {string} */ s) => decodeEntities(s.replace(/<[^>]+>/g, '')).replace(/\s+/g, ' ').trim();
+const text = (/** @type {string} */ s) => decodeEntities(s.replace(/<[^>]*(>?)/g, (tag, close) => (close ? '' : tag))).replace(/\s+/g, ' ').trim();
 const field = (/** @type {string} */ chunk, /** @type {string} */ cls) => {
   const m = chunk.match(new RegExp(`<(\\w+)\\b(?:[^>"]|"[^"]*")*?class="[^"]*\\b${cls}\\b[^"]*"(?:[^>"]|"[^"]*")*>([\\s\\S]*?)</\\1>`));
   return m ? text(m[2]) : '';

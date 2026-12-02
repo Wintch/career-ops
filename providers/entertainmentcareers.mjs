@@ -79,7 +79,7 @@ export function buildSearchUrl(keyword) {
  * @param {string} fragment
  */
 function visibleText(fragment) {
-  return decodeEntities(String(fragment ?? '').replace(/<[^>]+>/g, ' '))
+  return decodeEntities(String(fragment ?? '').replace(/<[^>]*(>?)/g, (tag, close) => (close ? ' ' : tag)))
     .replace(/\s+/g, ' ')
     .trim();
 }

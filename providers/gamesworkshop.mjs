@@ -28,7 +28,7 @@ const ORIGIN = 'https://jobs.games-workshop.com';
 const LISTING = `${ORIGIN}/search-and-apply`;
 const COMPANY = 'Games Workshop';
 
-const text = (/** @type {string} */ s) => decodeEntities(s.replace(/<[^>]+>/g, '')).replace(/[\s ]+/g, ' ').trim();
+const text = (/** @type {string} */ s) => decodeEntities(s.replace(/<[^>]*(>?)/g, (tag, close) => (close ? '' : tag))).replace(/[\s ]+/g, ' ').trim();
 const TITLE_RE = /<div class="jobs-listing__list__item__title">\s*<a href="([^"]+)">([\s\S]*?)<\/a>/g;
 const field = (/** @type {string} */ chunk, /** @type {string} */ name) => {
   const m = chunk.match(new RegExp(`jobs-listing__list__item__${name}">([\\s\\S]*?)</div>`));

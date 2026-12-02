@@ -94,7 +94,7 @@ function epoch(v) {
 
 /** @param {string} html */
 function plainText(html) {
-  return decodeEntities(html.replace(/<(br|\/p|\/li|\/h\d)\b[^>]*>/gi, '\n').replace(/<[^>]+>/g, ' '))
+  return decodeEntities(html.replace(/<(br|\/p|\/li|\/h\d)\b[^>]*>/gi, '\n').replace(/<[^>]*(>?)/g, (tag, close) => (close ? ' ' : tag)))
     .replace(/[ \t\f\v]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 

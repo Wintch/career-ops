@@ -46,7 +46,8 @@
 // means it found expired or uncertain postings, which is a result, not a failure.
 
 import { spawn } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { renameSyncWithRetry } from './lib/rename-retry.mjs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getCareerOpsRoot } from './path-resolver.mjs';
@@ -265,7 +266,7 @@ export function appendTimingRow(filePath, row) {
     if (head !== want && head.length > 0 && want.startsWith(`${head}\t`)) {
       const tmp = `${filePath}.tmp-${process.pid}`;
       writeFileSync(tmp, want + (nl < 0 ? '\n' : text.slice(nl)), 'utf8');
-      renameSync(tmp, filePath);
+      renameSyncWithRetry(tmp, filePath);
     }
   }
   appendFileSync(filePath, `${row}\n`, 'utf8');

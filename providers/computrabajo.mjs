@@ -102,7 +102,7 @@ const MONTHS = /** @type {Record<string, number>} */ ({
  * @returns {string}
  */
 export function visibleText(fragment) {
-  return decodeEntities(String(fragment ?? '').replace(/<!--[\s\S]*?-->/g, ' ').replace(/<[^>]+>/g, ' '))
+  return decodeEntities(String(fragment ?? '').replace(/<!--[\s\S]*?-->/g, ' ').replace(/<[^>]*(>?)/g, (tag, close) => (close ? ' ' : tag)))
     .replace(/\s+/g, ' ')
     .trim();
 }

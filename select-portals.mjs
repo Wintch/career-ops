@@ -53,7 +53,8 @@
  * Zero network, zero LLM. Without --write nothing is written.
  */
 
-import { readFileSync, writeFileSync, existsSync, renameSync, copyFileSync } from 'fs';
+import { readFileSync, writeFileSync, existsSync, copyFileSync } from 'fs';
+import { renameSyncWithRetry } from './lib/rename-retry.mjs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { loadYaml } from './lib/yaml-document.mjs';
@@ -369,7 +370,7 @@ function main() {
     copyFileSync(intoPath, backup);
     const tmp = `${intoPath}.tmp-${process.pid}`;
     writeFileSync(tmp, text);
-    renameSync(tmp, intoPath);
+    renameSyncWithRetry(tmp, intoPath);
   }
 
   const out = {
