@@ -99,6 +99,10 @@ export function buildKeepRe(terms) {
  */
 export function classifyLine(line, keepRe) {
   const parts = line.slice(6).split(' | ');
+  // A `local:jds/{file}` line (a JD saved by hand) is `local:… | url | company
+  // | role | notes`: it has no location column, so its fourth field is the role
+  // and a title would read as an on-site place. Its location is undeclared.
+  if (parts[0].startsWith('local:')) return classifyPosting({ url: parts[1] ?? '', location: '' }, keepRe);
   return classifyPosting({ url: parts[0], location: parts[3] }, keepRe);
 }
 

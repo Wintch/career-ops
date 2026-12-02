@@ -29,6 +29,10 @@ check('"Work from Home, Bulgaria" is discarded', reasonOf('https://x.test/a', 'W
 check('"IND-Work from Home-Remote" is discarded', reasonOf('https://x.test/a', 'IND-Work from Home-Remote') === REASON_RESTRICTED);
 check('a US state list is discarded', reasonOf('https://x.test/a', 'Remote - Texas · Remote - Florida') === REASON_RESTRICTED);
 check('lowercase "in" is not the country code', !isRestricted('Remote in the region'));
+check('a local:jds line has no location column: its role is not read as a place',
+  classifyLine('- [ ] local:jds/acme-cloud.md | https://x.test/a | Acme (agencia) | Cloud Engineer GCP | needs_confirmation 2026-11-18: ask', keepRe).reason === null);
+check('a local:jds line still reads a restriction in its URL slug',
+  classifyLine('- [ ] local:jds/acme.md | https://x.test/Remote-US_JR1 | Acme | SRE | note', keepRe).reason === reasonOf('https://x.test/Remote-US_JR1', 'Remote'));
 
 // classifyPosting: the rule scan.mjs applies before --verify, same as classifyLine.
 const posting = (url, location) => classifyPosting({ url, location }, keepRe).reason;
