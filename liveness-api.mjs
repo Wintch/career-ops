@@ -384,6 +384,32 @@ const ATS_PROVIDERS = [
     },
   },
   {
+    id: 'freehire',
+    // freehire.me/jobs/{slug}, the URL providers/freehire.mjs writes. Its terms
+    // allow the documented API only, so the posting is never loaded as a page:
+    // a 404 is answered `uncertain` rather than handed to the browser. A closed
+    // posting still answers 200, carrying `closed_at`. It is an aggregator, so
+    // `active` means freehire still lists it, not that the employer is hiring.
+    match(u) {
+      if (u.hostname !== 'freehire.me') return null;
+      const m = u.pathname.match(/^\/jobs\/([a-z0-9-]+)\/?$/i);
+      return m ? { slug: m[1] } : null;
+    },
+    api: ({ slug }) => `https://freehire.me/api/v1/jobs/${slug}`,
+    headers: { 'user-agent': 'career-ops/freehire-provider' },
+    interpretStatuses: [200, 404],
+    api404Authoritative: false,
+    async interpret(res, { slug }) {
+      const unknown = { result: 'uncertain', code: 'freehire_unconfirmed', reason: 'freehire API does not return this posting; confirm at the employer' };
+      if (res.status === 404) return unknown;
+      let job;
+      try { job = (await res.json())?.data; } catch { return null; }
+      if (job?.public_slug !== slug) return unknown;
+      if (job.closed_at) return { result: 'expired', code: 'freehire_closed', reason: `freehire API: closed at ${job.closed_at}` };
+      return { result: 'active', code: 'freehire_listed', reason: 'freehire API lists the posting (aggregator: confirm at the employer)' };
+    },
+  },
+  {
     id: 'hirehive',
     // <tenant>.hirehive.com/<title-slug>-<shortid> reads the tenant's per-posting
     // v2 API (`job_<shortid>`); /job/<number>[/<title-slug>] reads the v1 API by
@@ -1239,6 +1265,7 @@ export function isAtsPosting(url) {
 export const JD_TEXT_API_ATS = new Set([
   'ashby',
   'bamboohr',
+  'freehire',
   'greenhouse',
   'greenhouse-embedded',
   'hibob',

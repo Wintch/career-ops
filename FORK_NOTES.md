@@ -518,3 +518,20 @@ Open, in order:
 - **A new fork script must be registered in `lib/update-manifest.mjs` (`SYSTEM_PATHS`).** `test-all.mjs` fails on a tracked file listed in neither `SYSTEM_PATHS` nor `USER_PATHS`; `pipeline-mark.mjs` was pushed unregistered and fixed in `74f604ce`. Run the whole suite before the first push of a new script, not only its own test.
 - **`--parallel-navent`, third run: 285 s** (scan 185, Navent 220 overlapped, liveness 65 for 18 postings with `--liveness-min-score 3.5`), against 519 s and 589 s sequential. +40 postings.
 - **`pipeline-mark.mjs` (new, `tests/pipeline-mark.test.mjs`):** records triage FAILs and finished evaluations in `data/pipeline.md` from a TSV decisions file, with the `data/discard.log` row for each FAIL. Before it, this was a hand edit of a 12,000-line file.
+
+## freehire.me source (2026-12-10)
+
+`providers/freehire.mjs`, opt-in as a `job_boards:` entry. Fork-only: freehire is a meta-aggregator, which the Source Indexing Policy (rule 5) keeps out of upstream.
+
+**Terms read in full** (https://freehire.me/terms, dated 2026-10-28):
+
+- Without a plan the API is "for personal and non-commercial use — your own job search, research, or a tool you run for yourself". No key, no account.
+- "Showing our postings in a product or service you offer to others, paid or not, needs a plan." Enable it only on an install whose user is searching for themselves.
+- "No scraping beyond our documented API." Hence the liveness and JD rungs read `/api/v1/jobs/{slug}`, and no page is loaded.
+- Not covered by the terms: whether a keyless user may keep what they read (the storage licence is written for API plans), and what counts as non-commercial. The scanner keeps title, company and link in the user's own files. Questions go to hello@freehire.me.
+- `llms.txt` words the paid boundary more broadly ("Showing or storing the data in a product needs a plan") than the terms do.
+- `robots.txt` disallows `/api/v1/go/`, the click-counting redirect behind `apply_url`. It is never requested. The employer's own link is a paid field.
+
+**What is sent:** the search filters, the IP address and the user agent `career-ops/freehire-provider`. No key, CV or profile data.
+
+**Trial, 2026-12-10** (`--dry-run`, one 7-day window, Argentina plus LatAm and global remote): 141 rows passed the title filter, 137 new by company and title against `scan-history.tsv`, 115 of them listing Argentina. Liveness at the employer was not checked. `whatjobs-ar` is excluded by default (descriptions crossed between postings). The service answered one HTTP 503 "search is busy" in about a hundred requests.
