@@ -160,6 +160,7 @@ const AGGREGATOR_SUPPLEMENT = [
   'remotive.com',       // board-wide remote feed; providers/remotive.mjs
   'workingnomads.com',  // board-wide remote feed; providers/workingnomads.mjs
   'himalayas.app',      // multi-employer remote board, board-controlled URLs; providers/himalayas.mjs
+  'freehire.me',        // meta-aggregator, its own posting pages; providers/freehire.mjs
   'weworkremotely.com', // multi-employer remote board, board-controlled URLs; providers/weworkremotely.mjs
   'nodesk.co',          // multi-employer remote board, board-controlled URLs; providers/nodesk.mjs
   'themuse.com',        // multi-employer board, board-controlled URLs; providers/themuse.mjs

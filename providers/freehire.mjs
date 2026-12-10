@@ -114,6 +114,9 @@ export default {
     );
     const probeCap = Number.isInteger(ctx.maxPages) && ctx.maxPages > 0 ? ctx.maxPages : Infinity;
 
+    // Credit the source wherever it is used (docs/SOURCE_CREDITS.md).
+    if (probeCap === Infinity) console.error('freehire: postings from https://freehire.me (open source: https://github.com/strelov1/freehire)');
+
     const byUrl = new Map();
     let truncated = false;
     let requests = 0;

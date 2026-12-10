@@ -19,6 +19,8 @@
 //   3. liveness  node check-liveness.mjs --no-fallback --tracker --status=Evaluated,Applied
 //                [--min-score=N]                                         (--with-liveness)
 //   4. closing   node closing-soon.mjs                                   (always; no network)
+//   5. terms     node watch-source-terms.mjs                             (always; not part of the outage rule)
+//      ok: false here means a source's terms changed, or a page could not be read.
 // With --parallel-navent, step 2 starts together with step 1 (they read different
 // hosts and write only through pipeline-lock.mjs; see runChain), and step 3 waits
 // for both. Off by default.
@@ -113,6 +115,9 @@ export function planSteps({ withNavent, withLiveness, livenessMinScore = null })
     steps.push({ name: 'liveness', script: 'check-liveness.mjs', args, network: true });
   }
   steps.push({ name: 'closing', script: 'closing-soon.mjs', args: [], network: false });
+  // It does read the network, but `network` here means "counts for the outage
+  // rule", and a readable terms page must not hide a scan that read nothing.
+  steps.push({ name: 'terms', script: 'watch-source-terms.mjs', args: [], network: false });
   return steps;
 }
 

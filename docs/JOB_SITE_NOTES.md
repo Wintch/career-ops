@@ -95,6 +95,13 @@ Companion docs: `docs/SUPPORTED_JOB_BOARDS.md` (what the scanner can read), `pro
 - Often answer 403 to bare HTTP clients. Read them through the provider modules, which use the scanner's HTTP client and respect robots rules; do not retry with browser impersonation.
 - Their listings should be confirmed at the employer before applying.
 
+### freehire (open-source aggregator)
+
+- Source: https://freehire.me, code at https://github.com/strelov1/freehire. Conditions and exit steps: `docs/SOURCE_CREDITS.md`.
+- Read it through the API only. Its posting pages are not loaded, and the `/api/v1/go/` redirect is never followed; the employer's own link is a paid field.
+- Confirm every row at the employer by company and title. Company names can be wrong or repeated under two names.
+- Exclude `whatjobs-ar` (descriptions crossed between postings, seen 2026-12-10) and the boards the scan already reads directly.
+
 ### Expert and AI-training marketplaces (micro1, Mercor and similar)
 
 - **Pattern.** One company publishes dozens of domain-expert contract roles in days (law, finance, engineering, video, ...) as a talent pool for unnamed customers. In one 12-day window the scanner saw about 28 postings from a single such company. Postings are "Contractor", hourly, remote worldwide, with no client, hours per week, duration, deliverables or manager.

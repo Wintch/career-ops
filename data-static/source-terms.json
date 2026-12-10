@@ -1,0 +1,29 @@
+{
+  "sources": [
+    {
+      "id": "freehire",
+      "name": "freehire",
+      "site": "https://freehire.me",
+      "repo": "https://github.com/strelov1/freehire",
+      "follow": "https://github.com/strelov1/freehire/releases.atom",
+      "reviewed": "2026-12-10",
+      "documents": [
+        {
+          "name": "terms",
+          "url": "https://freehire.me/terms",
+          "sha256": "b6aa86ead0d5ae534aa8b7f3ef01b65c2b0860890ba2e8af7bfacca492445444"
+        },
+        {
+          "name": "privacy",
+          "url": "https://freehire.me/privacy",
+          "sha256": "ac8e634789d3fde793fb90dde82e44032d00631a994ad7b2ead70af1f23cfce0"
+        },
+        {
+          "name": "robots",
+          "url": "https://freehire.me/robots.txt",
+          "sha256": "7a9557b043f610066942cc92ab7470bddc9f855f575fbb4bc7036bbf2d5800d2"
+        }
+      ]
+    }
+  ]
+}

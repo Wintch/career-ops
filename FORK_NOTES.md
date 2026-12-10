@@ -532,6 +532,8 @@ Open, in order:
 - `llms.txt` words the paid boundary more broadly ("Showing or storing the data in a product needs a plan") than the terms do.
 - `robots.txt` disallows `/api/v1/go/`, the click-counting redirect behind `apply_url`. It is never requested. The employer's own link is a paid field.
 
+**Credit, tracking and exit** are in `docs/SOURCE_CREDITS.md`: `watch-source-terms.mjs` reports changes to their terms, privacy and robots pages (last step of `scheduled-chain.mjs`). `freehire.me` is in `url-key.mjs`'s aggregator list, so confirm-at-employer and the tracker merge never take it for an employer. The boards the scan reads directly are excluded in `portals.yml`: `scan-navent.mjs` runs after `scan.mjs`, so freehire's copy would have won the company-and-title dedup. With those exclusions the 2026-12-10 trial gave 134 rows.
+
 **What is sent:** the search filters, the IP address and the user agent `career-ops/freehire-provider`. No key, CV or profile data.
 
 **Trial, 2026-12-10** (`--dry-run`, one 7-day window, Argentina plus LatAm and global remote): 141 rows passed the title filter, 137 new by company and title against `scan-history.tsv`, 115 of them listing Argentina. Liveness at the employer was not checked. `whatjobs-ar` is excluded by default (descriptions crossed between postings). The service answered one HTTP 503 "search is busy" in about a hundred requests.

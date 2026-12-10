@@ -53,9 +53,9 @@ test('parseArgs reads the opt-in steps and the per-step timeout, and refuses any
 });
 
 test('planSteps keeps the fixed order and always passes --verify and --no-fallback, never a headed flag', () => {
-  assert.deepEqual(planSteps({ withNavent: false, withLiveness: false }).map((s) => s.name), ['scan', 'closing']);
+  assert.deepEqual(planSteps({ withNavent: false, withLiveness: false }).map((s) => s.name), ['scan', 'closing', 'terms']);
   const all = planSteps({ withNavent: true, withLiveness: true });
-  assert.deepEqual(all.map((s) => s.name), ['scan', 'navent', 'liveness', 'closing']);
+  assert.deepEqual(all.map((s) => s.name), ['scan', 'navent', 'liveness', 'closing', 'terms']);
   assert.deepEqual(all[0].args, ['--verify']);
   assert.ok(all[2].args.includes('--no-fallback') && all[2].args.includes('--tracker'));
   assert.ok(all.every((s) => !s.args.some((a) => /headed/.test(a))));
@@ -109,7 +109,7 @@ test('runChain runs the steps in order and folds their results into one summary'
       closing: () => ok(JSON.stringify({ closingSoon: [{ num: 9, date: '2026-11-05' }], overdue: [] })),
     });
     const s = await runChain({ root, withNavent: true, withLiveness: true, stepTimeoutSec: 60, run, now: () => new Date('2026-11-02T04:00:00Z') });
-    assert.deepEqual(calls.map((c) => c.name), ['scan', 'navent', 'liveness', 'closing']);
+    assert.deepEqual(calls.map((c) => c.name), ['scan', 'navent', 'liveness', 'closing', 'terms']);
     assert.ok(calls.every((c) => c.timeoutMs === 60_000));
     assert.equal(s.status, 'ok');
     assert.deepEqual(s.newAdded, { scan: 2, navent: 1 });
@@ -301,7 +301,7 @@ test('runChain with parallelNavent starts navent beside the scan and keeps the s
     });
     const s = await runChain({ root, withNavent: true, parallelNavent: true, withLiveness: true, run });
     assert.equal(s.parallelNavent, true);
-    assert.deepEqual(s.steps.map((x) => x.name), ['scan', 'navent', 'liveness', 'closing']);
+    assert.deepEqual(s.steps.map((x) => x.name), ['scan', 'navent', 'liveness', 'closing', 'terms']);
     assert.deepEqual(events.slice(0, 2).sort(), ['start:navent', 'start:scan'], 'both start before either ends');
     assert.ok(events.indexOf('start:liveness') > events.indexOf('end:scan'), 'liveness waits for the scan');
     assert.ok(events.indexOf('start:liveness') > events.indexOf('end:navent'), 'liveness waits for navent');

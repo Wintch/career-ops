@@ -2548,6 +2548,13 @@ search_queries:
 #   max_pages: 10         # optional page cap (20 posts/page, default 10, max 10)
 #   enabled: true
 #
+# - name: freehire                        # https://freehire.me, open source (docs/SOURCE_CREDITS.md)
+#   provider: freehire                    # keyless API: personal, non-commercial use only
+#   freehire:
+#     searches:
+#       - { countries: ar, is_tech: tech }
+#     open_within_days: 7
+#
 # - name: Himalayas
 #   provider: himalayas
 # - name: Landing.jobs                    # tech board, Europe-focused
