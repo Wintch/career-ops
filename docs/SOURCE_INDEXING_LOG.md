@@ -34,6 +34,32 @@ The rule 6 notes in the entries below stay as the record of the old rule. The so
 
 ---
 
+## EPAM Systems
+
+| | |
+|---|---|
+| **Proposed by** | Fork maintainer (no affiliation with the source) |
+| **Provider** | `providers/epam.mjs` |
+| **PR** | #8198 |
+| **Merged** | 2026-11-08 |
+| **Status** | Provider listed; the catalog entry in `templates/portals.example.yml` is `enabled: false`. |
+
+A single-company adapter for `careers.epam.com`, EPAM's own careers site. Measured on 2026-11-08 with the scanner's own HTTP client (`makeHttpCtx`, default User-Agent, no key, cookie or session): `GET /api/jobs/v2/search/careers?size=50&from=N` answers 200 JSON with `data.total` 707 and 707 distinct rows over 15 pages. `www.epam.com` answers 403 and is not used.
+
+**Rule 1 (real listings, identifiable employer, free for candidates).** Met by construction: every posting is EPAM's own, and reading and applying cost the candidate nothing.
+
+**Rule 2 (canonical URL is the employer's).** Each row carries its own public path (`seo.url`, `/en/vacancy/{title-slug}-{uid}_en`); the provider links `https://careers.epam.com` plus that path. Verified: three sampled URLs returned 200 with the scanner's client, as did the `/en/vacancy/{uid}_en` form used when a row has no usable `seo.url`. Applying goes through EPAM's own application page, which the provider never requests.
+
+**Rule 3 (complete inventory, no paid placement).** The walk is paged by the `from` offset and stops at the reported total, so it reads all 707 rows. A first version keyed on `page` read the same 50 rows over and over: the server ignores `page` (20 requests returned 1,000 rows and 50 distinct uids), which is why the provider pages by `from` and drops repeated rows. No promoted or sponsored field exists in the payload; `is_hot` marks urgency only and is not used.
+
+**Rule 4 (operator declared).** Not applicable: a single-company adapter for the employer's own site.
+
+**Rule 5 (aggregation stays in core).** The provider reads one source, `careers.epam.com`, and refuses any other host before a request.
+
+**Rule 6 (read like a visitor, for one person).** The API path `/api`, and `?query` / `?page` URLs, are disallowed for `User-agent: *` in `https://careers.epam.com/robots.txt` (read 2026-11-08). The earlier version of this log's rule 6 made that a stop, and EPAM was recorded in "Evaluated, not supported" on 2026-10-11 for it. Under rule 6 as rewritten on 2026-11-08 (see "Rule 6 changed" above), `robots.txt` is not a gate; the checks that remain are met: the API is what the site's own search page calls for any signed-out visitor, with no login and no CAPTCHA; the provider sends at most 15 list requests per run (default `max_pages`, hard cap 60) about 400 ms apart, and a health probe sends one; the site states no `Crawl-delay`; it requests no application page (`/en/application` is also disallowed) and builds no index, keeping what it reads only in the user's own files. EPAM has not asked career-ops not to read the site. Before this change the source had received two requests, one of them to the API path, before its `robots.txt` was read.
+
+---
+
 ## remotli.ch
 
 | | |
@@ -161,23 +187,22 @@ Still out of reach by design: posts whose only application path is a Telegram co
 |---|---|
 | **Proposed by** | @configurowebmax (community contributor; no affiliation with the source declared) |
 | **Provider** | `providers/computrabajo.mjs` |
-| **PR** | [#2650](https://github.com/career-ops-hq/career-ops/pull/2650) |
-| **Merged** | pending (this PR) |
+| **PR** | [#2650](https://github.com/career-ops-hq/career-ops/pull/2650); the provider was rewritten in this fork |
 | **Status** | Provider listed; the shipped `job_boards:` entry is `enabled: false`. |
 
-A general job board with one host per Latin American country. Only the Colombian host was measured: one GET of `https://co.computrabajo.com/trabajo-de-sistemas` on 2026-10-23, no key, cookie or session, career-ops' default User-Agent: HTTP 200, 20 posting cards.
+A general job board with one host per Latin American country. An entry names one country host and requires `searchKeywords`; the provider discards any path in `careers_url` and reads `/trabajo-de-{keyword}[-en-{location}]`, page N as `?p=N`. Listing pages are server-rendered, 20 postings per page, with no login, script or challenge; 18 country hosts answered with real listings (measured with career-ops' default User-Agent).
 
-**Rule 1 (real listings, identifiable employer, free for candidates).** Employer attribution, measured: 17 of the 20 cards name an employer; 3 show "Importante empresa del sector" (hidden employer), which the provider emits as `?`. Several named employers are staffing agencies rather than the hiring company. Free for candidates: met. Creating an account and applying cost nothing ("Registro gratuito" on `co.computrabajo.com`, read 2026-10-23); applying goes through a free candidate sign-in. Computrabajo also sells candidates an optional "Cuenta Premium" (`co.computrabajo.com/cuenta-premium/`, about COP 12,000 a month on 2026-10-23) that, among other things, puts the profile in the first positions employers see and allows applying more than once to the same vacancy. Applying does not require it. career-ops does not use, link to or recommend that plan: the provider only reads public listings and links each posting page.
+**Rule 1 (real listings, identifiable employer, free for candidates).** A card with no identifiable employer (confidential, empty or blind) is dropped and counted, never emitted with a placeholder. Several named employers are staffing agencies rather than the hiring company. Free for candidates: met. Creating an account and applying cost nothing ("Registro gratuito" on `co.computrabajo.com`, read 2026-10-23); applying goes through a free candidate sign-in. Computrabajo also sells candidates an optional "Cuenta Premium" (`co.computrabajo.com/cuenta-premium/`, about COP 12,000 a month on 2026-10-23) that, among other things, puts the profile in the first positions employers see and allows applying more than once to the same vacancy. Applying does not require it. career-ops does not use, link to or recommend that plan: the provider only reads public listings and links each posting page.
 
-**Rule 2 (canonical URL is the employer's).** The listing card carries no employer or ATS URL, only the board's own posting page, so `url` is that page (fragment dropped). Whether the posting page links on to the employer: unverified.
+**Rule 2 (canonical URL is the employer's).** The listing card carries no employer or ATS URL, only the board's own posting page, so `url` is that page. Whether the posting page links on to the employer: unverified.
 
-**Rule 3 (complete inventory, no paid placement).** Partly met, flagged for the maintainer. Employers can pay Computrabajo (not career-ops) to feature a posting as "Empleo destacado", and the board interleaves those cards in every sort order: 9 of 20 in the default "Relevancia" order and 11 of 20 in the "Fecha" order (`?by=publicationtime`), measured on 2026-10-23. There is no order without them, and they are real postings by real employers, so the provider keeps them. It requests the "Fecha" order so the newest postings come first, keeps every card it reads, does no ranking of its own, and stops at 3 pages / 15 postings by design. career-ops receives nothing from Computrabajo or from any employer. Pagination (`?p=N`) is unverified.
+**Rule 3 (complete inventory, no paid placement).** Partly met, flagged for the maintainer. Employers can pay Computrabajo (not career-ops) to feature a posting as "Empleo destacado", and the board interleaves those cards with the rest. The provider keeps them, since they are real postings by real employers, does no ranking of its own, and reads up to `max_pages` per keyword (default 5, cap 25). career-ops receives nothing from Computrabajo or from any employer.
 
-**Rule 4 (operator declared).** Operator not declared in the PR; unverified.
+**Rule 4 (operator declared).** Operator not declared; unverified.
 
-**Rule 5 (aggregation stays in core).** Verified in code: the provider reads one search URL per entry, on a `<country>.computrabajo.com` host only.
+**Rule 5 (aggregation stays in core).** Verified in code: the provider reads only a `<country>.computrabajo.com` host.
 
-**Rule 6 (`robots.txt`).** Checked on 2026-10-23: one GET of `https://co.computrabajo.com/robots.txt` with career-ops' default User-Agent, HTTP 200, a single `User-agent: *` group. Its `Disallow` lines cover `/ofertas-de-trabajo/` with filter parameters (`*by=`, `*pubdate=`, ...), `/hojas-de-vida/`, `/curriculums/`, `/empresas/` filters, `/Ajax/`, `/_services/` and `/go/`; none covers the search page the provider fetches (`/trabajo-de-sistemas?by=publicationtime&p=N`). A configured search URL under `/ofertas-de-trabajo/` fell under the `*by=` rule once the provider added `by=publicationtime`, so the provider used to drop the sort on that path; after the [rule 6 change](#rule-6-changed-2026-11-08) (2026-11-08, #6691) the sort is sent on every path (#6694). Other country hosts: unverified.
+**Rule 6 (`robots.txt`).** Re-checked on 2026-10-12 with the scanner's default User-Agent: a single `User-agent: *` group, identical on every host read. Its `Disallow` lines cover `/ofertas-de-trabajo/` with filter parameters, `/hojas-de-vida/`, `/curriculums/`, `/empresas/` filters, `/Ajax/`, `/_services/` and `/go/`. None of them is requested.
 
 ---
 

@@ -26,6 +26,7 @@ import { entryPosting, pipelineEntries } from './lib/pipeline-md.mjs';
 import { localToday } from './lib/local-today.mjs';
 import { isMainModule } from './lib/is-main-module.mjs';
 import { flagValue, validateFlags } from './lib/cli-flags.mjs';
+import { stripWorkdayLocale } from './providers/workday.mjs';
 import { scanHistoryDataLines } from './lib/scan-history-columns.mjs';
 import { REGIONAL_BOARD_URL_BUILDERS } from './lib/ats-board-url.mjs';
 
@@ -97,7 +98,7 @@ export function atsFromUrl(url) {
     const jobIdx = seg.indexOf('job');
     const site = isCxs
       ? (seg[3] || '')
-      : ((jobIdx > 0 ? seg[jobIdx - 1] : (seg.length > 1 && /^[a-z]{2}-[a-z]{2}$/i.test(seg[0]) ? seg[1] : seg[0])) || '');
+      : ((jobIdx > 0 ? seg[jobIdx - 1] : stripWorkdayLocale(seg)[0]) || '');
     if (site) return { ats: 'workday', slug: `${wd[1]}|${wd[2]}|${site}`.toLowerCase(), host };
   }
   // The same boards on Workday's other host form, tenant in the path:

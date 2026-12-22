@@ -68,6 +68,7 @@ import { normalizeWorkplaceType } from './providers/_workplace-type.mjs';
 import { openProviderIdCache, PROVIDER_ID_CACHE_DIR } from './provider-id-cache.mjs';
 import { mergeProviderPlugins } from './plugins/_engine.mjs';
 import { classifyFetchError } from './verify-portals.mjs';
+import { scanPrescreenFromConfig, classifyPosting } from './prescreen-location.mjs';
 import { portalTopLevelTypos } from './validate-portals.mjs';
 import { fingerprintText, findCrossListings } from './fingerprint-core.mjs';
 import { computeListingFingerprint } from './listing-fingerprint.mjs';
@@ -847,6 +848,10 @@ function matchesMetro(original, matchers) {
 
 // `url` and `title` are optional. Callers that omit them get the original
 // location-only semantics, which is what the existing unit tests exercise.
+// What a board or a title writes when the employer moves the hire. "No
+// relocation assistance" says the opposite and must not count.
+const RELOCATION_OFFERED_RE = /(?<!\bno\s)\brelocation\s+(?:offered|assistance|package|support|provided|available)\b/i;
+
 export function buildLocationFilter(locationFilter) {
   if (!locationFilter) return () => true;
   const workplacePolicy = buildWorkplacePolicy(locationFilter.workplace_policy);
@@ -901,6 +906,8 @@ export function buildLocationFilter(locationFilter) {
   const outsideHome = (original, hint) => namesPlaceOutsideHome(hint ? `${original}; ${withUsStateComma(hint)}` : original, homeCountries, segment => US_STATE_NAME_MATCHERS.some(m => m(segment)));
   const block = compileLocationKeywordList(locationFilter.block);
   const blockHard = compileLocationKeywordList(locationFilter.block_hard);
+  // Places blocked (or not allowed) unless the posting offers relocation.
+  const relocation = compileLocationKeywordList(locationFilter.allow_with_relocation);
   // Opt-in: fail closed when there is nothing to judge on. Only meaningful when
   // a restricting tier is configured — `{ strict: true }` alone restricts
   // nothing and must not reject every location-less posting (#3276).
@@ -939,6 +946,8 @@ export function buildLocationFilter(locationFilter) {
     // a genuinely US role whose display string says "United States" is never
     // rejected because of what its URL happens to contain.
     if (alwaysAllow.length > 0 && alwaysAllow.some(matches)) return true;
+    if (relocation.length > 0 && relocation.some(matches)
+      && [original, title].some(t => typeof t === 'string' && RELOCATION_OFFERED_RE.test(t))) return true;
     if (block.length > 0 && block.some(matches)) return false;
     if (allow.length === 0) return true;
     const allowHits = allow.filter(matches);
@@ -1389,8 +1398,10 @@ export function entryTitleFilterConfig(entryFilter, globalTitleFilter) {
 export function buildTitleGate(titleFilterConfig, contentFilter, titleFilter = buildTitleFilter(titleFilterConfig)) {
   const rescue = contentFilter?.rescueTitleMisses === true;
   const notVetoed = rescue ? buildTitleFilter({ negative: titleFilterConfig?.negative }) : null;
-  return (title) => {
-    if (titleFilter(title)) return 'match';
+  // The optional companySlug reaches `titleFilter` so fork-side
+  // title_filter_overrides (per-company positives) still apply.
+  return (title, companySlug) => {
+    if (titleFilter(title, companySlug)) return 'match';
     if (rescue && notVetoed(title)) return 'rescue';
     return 'reject';
   };
@@ -4040,7 +4051,10 @@ export function formatPipelineOffer(offer) {
   // spurious column. The columns are positional, so a present compensation
   // forces the (possibly empty) location cell to keep comp in column 5.
   // loadSeenUrls dedups on the URL and ignores trailing columns (backward-compatible).
-  const location = typeof offer.location === 'string' ? sanitizeMarkdownField(offer.location) : '';
+  let location = typeof offer.location === 'string' ? sanitizeMarkdownField(offer.location) : '';
+  // A board that lists a remote role by country only ("Argentina") would lose
+  // the work mode here, and a later reader of pipeline.md would guess onsite.
+  if (location && offerWorkMode(offer) === 'remote' && !/remote/i.test(location)) location = `Remote · ${location}`;
   const compensation = formatCompensation(offer.salary);
   const base = `- [ ] ${url} | ${company} | ${title}`;
   let line = base;
@@ -5674,7 +5688,10 @@ async function main() {
 
   const companies = Array.isArray(config.tracked_companies) ? config.tracked_companies : [];
   const boards = Array.isArray(config.job_boards) ? config.job_boards : [];
-  const titleFilter = buildTitleFilter(config.title_filter);
+  // `title_filter_overrides` (see buildTitleFilterOverrides) widens the positive net for the
+  // tracked companies it names, matched by the entry's `name`. No overrides, or a company
+  // that is not listed, behaves exactly like the plain title filter.
+  const titleFilter = buildTitleFilterWithOverrides(config.title_filter, buildTitleFilterOverrides(config.title_filter_overrides));
   // One request budget per host family that shares an upstream rate limit
   // (every Workday tenant sits behind one Cloudflare edge), and the deferred
   // retry for boards that were rate-limited anyway. See
@@ -5695,6 +5712,13 @@ async function main() {
   const entrySkipTiers = entry => (Array.isArray(entry.skip_tiers) ? tierList(entry.skip_tiers) : skipTiers);
 
   const locationFilter = buildLocationFilter(config.location_filter);
+  // Fork addition: portals.yml → prescreen_location (opt-in). The rule
+  // prescreen-location.mjs applies to pending pipeline lines, applied here
+  // instead, before dedup and --verify: a posting on-site elsewhere or remote
+  // only for another region is counted and recorded like a location_filter
+  // miss (skipped_location), so it costs no liveness check.
+  const scanPrescreen = scanPrescreenFromConfig(config);
+  if (scanPrescreen) console.log(`Location pre-screen on (prescreen_location): keeping ${scanPrescreen.terms.join(', ')}, worldwide and unrestricted remote`);
   const postingAgeFilter = buildPostingAgeFilter(config.max_posting_age_days);
   const postedDateFilter = buildPostedDateFilter(effectiveAfter, postedBefore);
 
@@ -6213,7 +6237,7 @@ async function main() {
       // posting (Workday's multi-location detail GETs) and can skip postings
       // the title filter below will drop. Absent when this company's filter_on
       // leaves the title out, since then no title is dropped.
-      ...(normalizeFilterOn(company.filter_on).includes('title') ? { titleWanted: (title) => resolveEntryTitleGate(company).titleGate(title) === 'match' } : {}),
+      ...(normalizeFilterOn(company.filter_on).includes('title') ? { titleWanted: (title) => resolveEntryTitleGate(company).titleGate(title, company.name) === 'match' } : {}),
       idCache: idCaches.forProvider(provider.id),
     };
     applyEntryResponseCap(ctx, company);
@@ -6368,7 +6392,7 @@ async function main() {
         let titleMissed = false;
         for (const field of declaredFields) {
           if (field === 'title') {
-            const verdict = companyTitleGate(job.title);
+            const verdict = companyTitleGate(job.title, company.name);
             if (verdict === 'rescue') { titleMissed = true; continue; }
             if (verdict === 'reject') { failedField = field; break; }
           } else {
@@ -6407,6 +6431,11 @@ async function main() {
           continue;
         }
         if (!company._isBoard) employerLocationAccepted.add(locationUrl);
+        if (scanPrescreen && classifyPosting({ url: job.url, location: typeof job.location === 'string' ? job.location : '' }, scanPrescreen.keepRe).reason !== null) {
+          totalFilteredLocation++;
+          if (!dryRun) locationFilteredOffers.push({ ...job, source: sourceName });
+          continue;
+        }
         // A list with no date (iCIMS, Radancy, JibeApply) gets one detail-page read
         // for a posting this scan would otherwise keep, so it enters history
         // with its real posted date. A posting already seen, or one the salary,
@@ -6704,17 +6733,23 @@ async function main() {
     await companyFetches();
   } else {
     const ttlMs = resolveHttpCacheTtlMs(process.env.CAREER_OPS_HTTP_CACHE_TTL_MS);
+    // A shared store (one fetcher fills it, several people's scans read it) lives
+    // outside any one person's data root; see docs/SHARED_FETCH.md.
+    const sharedDir = process.env.CAREER_OPS_HTTP_CACHE_DIR;
     await withHttpCache({
-      dir: path.join(DATA_ROOT, 'data', 'cache', 'http'),
+      dir: sharedDir ? path.resolve(sharedDir) : path.join(DATA_ROOT, 'data', 'cache', 'http'),
       ttlMs,
       write: !dryRun,
+      cacheOnly: process.env.CAREER_OPS_HTTP_CACHE_ONLY === '1',
+      storeNoStore: process.env.CAREER_OPS_HTTP_CACHE_STORE_NO_STORE === '1',
     }, async () => {
       await companyFetches();
       const stats = httpCacheStats();
-      if (!stats || (stats.hits === 0 && stats.revalidated === 0)) return;
+      if (!stats || (stats.hits === 0 && stats.revalidated === 0 && stats.absent === 0)) return;
       const parts = [];
       if (stats.hits > 0) parts.push(`reused ${stats.hits} board responses saved in the last ${formatHttpCacheWindow(ttlMs)}`);
       if (stats.revalidated > 0) parts.push(`rechecked ${stats.revalidated} older board responses`);
+      if (stats.absent > 0) parts.push(`${stats.absent} requests were not in the shared fetch store and were not made`);
       process.stderr.write(`scan: ${parts.join(', and ')}. Set CAREER_OPS_HTTP_CACHE=0 to always download.\n`);
     });
   }

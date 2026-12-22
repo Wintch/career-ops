@@ -39,6 +39,7 @@
 import { resolveHimalayasPosting, retrieveHimalayasPosting } from './himalayas-posting.mjs';
 import { DEFAULT_USER_AGENT } from './user-agent.mjs';
 import { parseWwrFeed } from './providers/weworkremotely.mjs';
+import { WORKDAY_JOB_PATH_RE } from './providers/workday.mjs';
 import { hireHiveTenantOf } from './providers/hirehive.mjs';
 import { ZOHO_HOST_RE, isZohoRecordClosed, parseZohoDetailPage } from './providers/zoho-recruit.mjs';
 import { HOST_RE as ULTIPRO_HOST_RE, extractCandidateOpportunityDetail } from './providers/ultipro.mjs';
@@ -316,7 +317,7 @@ const ATS_PROVIDERS = [
     match(u) {
       if (atsVendorOf(u.href) !== 'workday') return null;
       const jobs = `${u.hostname}${u.pathname}`.match(
-        /^([\w-]+)\.(wd[\w-]*)\.myworkdayjobs\.com\/(?:[a-z]{2}-[A-Z]{2}\/)?([^/?#]+)\/job\/(.+?)\/?$/
+        WORKDAY_JOB_PATH_RE
       );
       if (jobs) {
         const [, tenant, shard, site, rawPath] = jobs;
@@ -389,6 +390,55 @@ const ATS_PROVIDERS = [
       let html;
       try { html = await res.text(); } catch { return null; }
       return classifyZohoPostingPage(html, id);
+    },
+  },
+  {
+    id: 'djinni',
+    // djinni.co/jobs/{id}-{slug}/. Djinni has no JSON endpoint for one posting,
+    // but the server-rendered page answers 200 whether the ad is open or gone:
+    // an open ad embeds one schema.org JobPosting (with its id and a
+    // validThrough date), a closed one shows "The job ad is no longer active"
+    // and carries no JobPosting. Measured 2026-10-20 with the scanner's client;
+    // robots.txt allows /jobs/{id}-{slug}/ (the disallowed paths are /jobs2,
+    // /q, /developers, /free-jobs and /set_lang). Liveness comes from the body,
+    // never from the status.
+    match(u) {
+      if (u.hostname !== 'djinni.co') return null;
+      const m = u.pathname.match(/^\/jobs\/(\d+)-([A-Za-z0-9-]+)\/?$/);
+      return m ? { id: m[1], slug: m[2] } : null;
+    },
+    api: ({ id, slug }) => `https://djinni.co/jobs/${id}-${slug}/`,
+    accept: 'text/html',
+    async interpret(res, { id }) {
+      let html;
+      try { html = await res.text(); } catch { return null; }
+      return classifyDjinniPosting(html, id);
+    },
+  },
+  {
+    id: 'freehire',
+    // freehire.me/jobs/{slug}, the URL providers/freehire.mjs writes. Its terms
+    // allow the documented API only, so the posting is never loaded as a page:
+    // a 404 is answered `uncertain` rather than handed to the browser. A closed
+    // posting still answers 200, carrying `closed_at`. It is an aggregator, so
+    // `active` means freehire still lists it, not that the employer is hiring.
+    match(u) {
+      if (u.hostname !== 'freehire.me') return null;
+      const m = u.pathname.match(/^\/jobs\/([a-z0-9-]+)\/?$/i);
+      return m ? { slug: m[1] } : null;
+    },
+    api: ({ slug }) => `https://freehire.me/api/v1/jobs/${slug}`,
+    headers: { 'user-agent': 'career-ops/freehire-provider' },
+    interpretStatuses: [200, 404],
+    api404Authoritative: false,
+    async interpret(res, { slug }) {
+      const unknown = { result: 'uncertain', code: 'freehire_unconfirmed', reason: 'freehire API does not return this posting; confirm at the employer' };
+      if (res.status === 404) return unknown;
+      let job;
+      try { job = (await res.json())?.data; } catch { return null; }
+      if (job?.public_slug !== slug) return unknown;
+      if (job.closed_at) return { result: 'expired', code: 'freehire_closed', reason: `freehire API: closed at ${job.closed_at}` };
+      return { result: 'active', code: 'freehire_listed', reason: 'freehire API lists the posting (aggregator: confirm at the employer)' };
     },
   },
   {
@@ -1155,6 +1205,39 @@ export function classifyUltiproDetailPage(html, id) {
 }
 
 /**
+ * Decide liveness for one Djinni posting page. Pure + deterministic (no I/O
+ * besides `now`), mirroring classifyZohoPostingPage.
+ *
+ *   JobPosting for this id, validThrough in the past   -> expired
+ *   JobPosting for this id, open                       -> active
+ *   no JobPosting + "The job ad is no longer active"   -> expired
+ *   anything else (another id, a challenge page)       -> null, the browser decides
+ *
+ * @param {string} html - the posting page
+ * @param {string} id - the numeric id from the posting URL
+ * @param {number} [now] - epoch ms, injectable for tests
+ * @returns {{ result: 'active' | 'expired', code: string, reason: string } | null}
+ */
+export function classifyDjinniPosting(html, id, now = Date.now()) {
+  if (typeof html !== 'string' || !html) return null;
+  const scripts = html.matchAll(/<script[^>]*type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/gi);
+  for (const [, body] of scripts) {
+    let data;
+    try { data = JSON.parse(body); } catch { continue; }
+    for (const node of Array.isArray(data) ? data : [data]) {
+      if (node?.['@type'] !== 'JobPosting' || String(node.identifier) !== String(id)) continue;
+      const until = Date.parse(node.validThrough ?? '');
+      return Number.isFinite(until) && until < now
+        ? { result: 'expired', code: 'djinni_valid_through_passed', reason: `Djinni JobPosting validThrough (${node.validThrough}) has passed` }
+        : { result: 'active', code: 'djinni_jobposting_ok', reason: 'Djinni posting page carries the open JobPosting (live)' };
+    }
+  }
+  return /The job ad is no longer active/i.test(html)
+    ? { result: 'expired', code: 'djinni_ad_inactive', reason: 'Djinni shows "The job ad is no longer active"' }
+    : null;
+}
+
+/**
  * Decide liveness for one Atlassian posting from the jobs list page.
  * Pure + deterministic (no I/O), mirroring classifyAshbyBoard.
  *
@@ -1295,6 +1378,7 @@ export function isAtsPosting(url) {
 export const JD_TEXT_API_ATS = new Set([
   'ashby',
   'bamboohr',
+  'freehire',
   'greenhouse',
   'greenhouse-embedded',
   'hibob',

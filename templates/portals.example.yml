@@ -180,6 +180,31 @@
 #     tenant: firstnational
 #   - name: LifeLabs
 #     tenant: lifelabs
+#
+# -- Bumeran / ZonaJobs searches (optional, Argentina) --
+# Read by scan-navent.mjs (`npm run scan:navent`), a separate Playwright scanner
+# for Bumeran and ZonaJobs. Both run on the same platform and are
+# client-rendered (a plain HTTP fetch returns an empty app shell), so no
+# provider can read them; the scanner opens the public search page like a
+# visitor and reads the results the page itself loads.
+#
+# Light touch by design: it identifies itself as career-ops, reads each site's
+# robots.txt on every run, waits 6 s between navigations, reads at most 5 pages
+# per keyword (default 2, 20 postings each) and makes at most 40 navigations per
+# run. It never solves or works around a challenge: a CAPTCHA/403/429 stops the
+# whole run. The boards order results by relevance, so use specific keywords.
+#
+# `site` is bumeran or zonajobs; `keywords` is a word/phrase or a list (max 8),
+# one search each. There is no default — set your own. Results are still
+# filtered by title_filter/location_filter below; --since N keeps only postings
+# published in the last N days.
+#
+# navent_searches:
+#   - site: bumeran
+#     keywords: [devops, sre]
+#     max_pages: 2
+#   - site: zonajobs
+#     keywords: [devops]
 
 # -- Location filter (optional) --
 # Filter scanned jobs by location. Applied AFTER title filter, BEFORE dedup.
@@ -212,6 +237,14 @@
 # block_hard fixes that without touching the multi-location rescue above.
 # Do NOT copy your whole `block` list here: a city in block_hard would kill
 # "Stockholm or London" postings, which is exactly what always_allow prevents.
+#
+# `allow_with_relocation` is optional: places you only take when the employer
+# moves you. A match passes `block` and `allow` when the location or the title
+# says relocation is offered ("Relocation offered", "relocation assistance").
+# Without that wording the other tiers decide as usual; `block_hard` still wins.
+# Entries match like the other lists, so list countries or cities, not only a
+# continent name the board never writes. Example:
+#   allow_with_relocation: ["Germany", "Spain", "United Kingdom"]
 #
 # `strict: true` (optional) fails CLOSED when a posting has no location at all
 # (empty structured field AND no city in the URL). The default passes such a
@@ -290,6 +323,23 @@
 # Conditional office/hybrid-city + remote-country rules are also opt-in:
 # location_filter.workplace_policy (see docs/WORKPLACE_GEOGRAPHY.md). Unlike
 # an allow entry of "Remote", this checks where remote applicants may work.
+
+# -- Location pre-screen in the scan (fork addition, optional, opt-in) --
+# The rule of prescreen-location.mjs, applied by scan.mjs before --verify: a new
+# posting on-site outside these places, or remote but restricted to another
+# region ("Remote - US", "Remote, Germany", a US state list), is recorded as
+# skipped_location and never reaches pipeline.md or the liveness check.
+# Unrestricted "Remote", worldwide postings and postings with no location pass.
+# Terms from location_filter (always_allow + allow) count as keep terms too.
+# Unlike location_filter, a bare "Remote" is kept, so it suits a candidate who
+# can only work from one country but takes remote roles from anywhere.
+# prescreen_location:
+#   enabled: true
+#   keep:
+#     - "Argentina"
+#     - "Buenos Aires"
+#     - "LatAm"
+#     - "Latin America"
 
 # -- Country-eligibility filter (optional, opt-in, #2093) --
 # location_filter only reads the ATS provider's STRUCTURED location field
@@ -944,7 +994,7 @@ title_filter:
     - "Customer Care Agent"
     - "Kundenbetreuung"
 
-# -- Title filter overrides (optional, scan-ats-full.mjs only) --
+# -- Title filter overrides (optional, scan.mjs and scan-ats-full.mjs) --
 # The reverse ATS sweep (scan-ats-full.mjs) applies ONE global title_filter
 # to every company in the public dataset it walks. Some employers legitimately
 # deserve a WIDER title net than everyone else, without loosening the global
@@ -958,6 +1008,10 @@ title_filter:
 # same value scan-ats-full.mjs logs as the board name on fetch errors).
 # `positive_extra` keywords are ADDITIVE to (never a replacement for)
 # title_filter.positive above, and the global `negative` list still applies.
+#
+# In scan.mjs the same key applies to your tracked_companies: `companies` matches
+# the entry's `name` (case-insensitive), e.g. ["Scholastic"] widens the net for that
+# publisher alone ("Designer", "Art Director" for an illustration search).
 #
 # v1 keeps matching simple and explicit: a literal slug list, no
 # company-type inference and no domain heuristics. A company not listed in
@@ -1264,6 +1318,11 @@ search_queries:
     query: 'site:fwddeploy.com "Forward Deployed" OR "Deployed Engineer" remote Europe OR EMEA'
     enabled: true
 
+  # YC's board-wide listing pages return a fixed ~35-posting window (no usable
+  # pagination), so they cannot be scanned for a complete inventory. These
+  # WebSearch queries are the board-level discovery path; to follow a specific YC
+  # startup at zero token cost, add it under tracked_companies: with its
+  # workatastartup.com/companies/<slug> URL (provider yc-jobs, auto-detected).
   - name: YC Jobs — DevRel/SA/FDE/Founding
     query: 'site:ycombinator.com/jobs OR site:workatastartup.com "Forward Deployed" OR "Developer Advocate" OR "Founding Engineer" OR "Solutions Architect" remote'
     enabled: true
@@ -1384,6 +1443,29 @@ search_queries:
   #   query: 'site:news.ycombinator.com OR site:hnrss.org "Engineer" OR "Manager" OR "Developer" remote'
   #   enabled: true
 
+  # -- Argentina job portals --
+  # WebSearch queries for Argentina's main local job boards. Disabled by default,
+  # like the other regional blocks: each one costs agent tokens on every scan.
+  # Where a zero-token reader exists for a board, prefer it over its query.
+  # LinkedIn results are aggregator listings: confirm each role at the employer.
+  # [CUSTOMIZE] Replace keywords with your target roles, then enable.
+
+  - name: Computrabajo — Argentina Tech
+    query: 'site:ar.computrabajo.com "AI Engineer" OR "DevOps" OR "Backend Developer" OR "Full Stack" OR "Software Engineer"'
+    enabled: false
+
+  - name: Bumeran — Argentina Tech
+    query: 'site:bumeran.com.ar "AI Engineer" OR "DevOps" OR "Backend Developer" OR "Full Stack" OR "Software Engineer"'
+    enabled: false
+
+  - name: ZonaJobs — Argentina Tech
+    query: 'site:zonajobs.com.ar "DevOps" OR "Backend Developer" OR "Full Stack" OR "Software Engineer"'
+    enabled: false
+
+  - name: LinkedIn — Argentina Tech Roles
+    query: 'site:linkedin.com/jobs "Software Engineer" OR "DevOps Engineer" OR "Backend Developer" Argentina OR "Buenos Aires" OR remoto'
+    enabled: false
+
   # -- Türkiye / Turkey job portals --
   # WebSearch queries for Turkish job boards. Kariyer.net has a built-in
   # provider (`provider: kariyer`, see the job-boards stanzas), so these
@@ -1480,6 +1562,7 @@ search_queries:
 #   taleez          <tenant>.taleez.com                 (or api: field)
 #   inhire          <tenant>.inhire.app                 (or api: field; Brazilian ATS, one list request per tenant)
 #   deel            jobs.deel.com/<slug>                (Deel job board; a tenant that redirects off-host is not readable)
+#   mercor          work.mercor.com                     (Mercor's contract marketplace; one request reads the whole explore page)
 #   inrecruiting    <tenant>.intervieweb.it             (Zucchetti InRecruiting career page; /en/career etc. picks the language)
 #   keka            <tenant>.keka.com                   (Keka careers page, /careers; the feed id is read off that page)
 #   velorahr        <tenant>.career.velorahr.com/<slug>-<siteId>   (Velora HR career site, any path under it; the site id ending the first path segment is required)
@@ -1499,6 +1582,7 @@ search_queries:
 #   comeet          www.comeet.com/jobs/<slug>/<uid>   (the careers-api token is read off that page; or api: https://www.comeet.co/careers-api/2.0/company/<uid>/positions?token=<token>)
 #   personio        <slug>.jobs.personio.(de|com)
 #   pinpoint        <slug>.pinpointhq.com
+#   yc-jobs         workatastartup.com/companies/<slug> or ycombinator.com/companies/<slug>[/jobs]  (one YC startup per entry)
 #   polymer         jobs.polymer.co/<slug>  (or api: https://api.polymer.co/v1/hire/organizations/<slug>/jobs)
 #   clearcompany    careers-api.clearcompany.com/v1/<siteId>  (or the careers page's embed script
 #                   careers-content.clearcompany.com/js/v1/career-site.js?siteId=<siteId>)
@@ -1512,6 +1596,7 @@ search_queries:
 #   meituan         zhaopin.meituan.com  (zh-CN board; each keywords: entry queried server-side, results deduped)
 #   alibaba         talent.alibaba.com   (zh-CN board; each keywords: entry queried server-side, results deduped)
 #   aldi-nord       www.aldi-nord.de, www.aldi.(nl|be|lu|fr|es|pt|pl)  (ALDI Nord's own country sites; optional aldi_nord: block, see below)
+#   epam            careers.epam.com  (EPAM Systems' own search API, whole inventory; see the stanza below)
 #   atlassian       www.atlassian.com/company/careers/...  (Atlassian's own careers site, any careers path; the whole board is read from /company/careers/all-jobs)
 #   gupy            portal.gupy.io       (pt-BR board-wide Gupy search; each gupy.keywords entry swept separately, results
 #                   deduped. A single tenant's <slug>.gupy.io career page is NOT claimed)
@@ -1562,6 +1647,12 @@ search_queries:
 #   careerplug      <board>.careerplug.com  (CareerPlug job list; one entry per board subdomain)
 #   hiringthing     <board>.hiringthing.com  (HiringThing careers page; vendor host only, a custom domain needs provider: hiringthing)
 #   pythonorg       python.org/jobs
+#   computrabajo    <cc>.computrabajo.com  (LatAm general board, one host per country: ar mx co cl pe ec uy ve bo cr do gt hn ni pa py sv pr;
+#                   only the host is read — set searchKeywords: on the entry, see the stanza below;
+#                   reading needs no login, applying needs a free Computrabajo candidate account; job.url is the board's own posting page)
+#   djinni          djinni.co  (Ukraine IT board; any djinni.co URL, /hire included — only the host is read;
+#                   optional searchKeywords: are Djinni category names, see the stanza below)
+#   softserve       career.softserveinc.com  (SoftServe's own careers site; any country/language page)
 #   generalist-world generalist.world/jobs/  (curated generalist / operator roles board; SSR HTML, one fetch; or provider: generalist-world)
 #   applitrack      www.applitrack.com/<district>/onlineapp/  (Frontline AppliTrack K-12 board; optional default_location: "City, ST" is appended to site names that name no place)
 #   schoolspring    <district>.schoolspring.com  (K-12 board; public JSON API)
@@ -1584,7 +1675,6 @@ search_queries:
 #   hibob           <tenant>.careers.hibob.com  (HiBob "Bob" careers site; any path, including a /jobs/<uuid> or /jobs/<uuid>/apply link)
 #   factorial       <tenant>.factorialhr.com, <tenant>.factorial.com or another Factorial domain (.factorialhr.pt, .factorial.es, ...)  (Factorial ATS careers site; any path, the board is always read from the tenant's home page)
 #   homerun         <slug>.homerun.co or feed.homerun.co/<slug>  (branded careers domain → api: https://feed.homerun.co/<slug>)
-#   computrabajo    <country>.computrabajo.com/<search path>  (LatAm board; e.g. co.computrabajo.com/trabajo-de-sistemas)
 #   netempregos     www.net-empregos.com/<listing page>  (Portuguese board; a category, area or search page, e.g. /empregos-portugal-informatica-programacao.asp?categoria=5&zona=0)
 #   magneto         www.magneto365.com/co/<search path>       (Colombia board; e.g. /co/trabajos/buscar/tecnologia)
 #   bulldogjob      bulldogjob.pl/companies/jobs[/s/<filters>]  (Polish tech board; filters live in the path, e.g. /s/role,devops/city,Remote)
@@ -1911,6 +2001,10 @@ search_queries:
 #   careers_url: https://jobs.deel.com/exampleco          # the tenant slug is the first path segment
 #   enabled: true
 #
+# - name: Mercor
+#   careers_url: https://work.mercor.com/explore          # any work.mercor.com URL; always reads /explore
+#   enabled: true
+#
 # - name: Example Factorial Co
 #   careers_url: https://exampleco.factorialhr.com        # or exampleco.factorial.com, exampleco.factorialhr.pt, ...; any path
 #   enabled: true
@@ -1942,6 +2036,11 @@ search_queries:
 #
 # - name: Example PrevueAPS Co
 #   careers_url: https://exampleco.prevueaps.ca/jobs/     # any *.prevueaps.ca host
+#   enabled: true
+#
+# - name: Example YC Startup
+#   careers_url: https://www.workatastartup.com/companies/exampleco   # or www.ycombinator.com/companies/<slug>/jobs
+#   # reading is public; applying goes through a free YC / Work at a Startup account (no employer apply URL is exposed)
 #   enabled: true
 #
 # - name: Example Rippling Co
@@ -2377,6 +2476,10 @@ search_queries:
 #   provider: deutschebahn                # optional — db.jobs host also auto-detects
 #   enabled: true
 #
+# - name: Games Workshop                  # single-company; one GET of the server-rendered listing
+#   careers_url: https://jobs.games-workshop.com/search-and-apply
+#   enabled: true
+#
 # - name: EPAM Systems                    # single-company; careers.epam.com job search API
 #   careers_url: https://careers.epam.com/en/jobs   # a branded domain: never auto-detected
 #   provider: epam                        # required
@@ -2406,6 +2509,12 @@ search_queries:
 #   careers_url: https://www.rheinmetall.com/en/career/vacancies
 #   provider: rheinmetall                 # optional — rheinmetall.com host also auto-detects
 #   enabled: true
+#
+# - name: SoftServe                       # single-company; public zero-auth JSON API
+#   careers_url: https://career.softserveinc.com/en-us/vacancies   # any country/language page auto-detects
+#   provider: softserve                   # optional — career.softserveinc.com host also auto-detects
+#   max_pages: 30                         # optional page cap (12 vacancies/page, default 30, max 60)
+#   enabled: true                         # whole global inventory; all countries returned, location column shows the country
 #
 # - name: OHB                             # Cornerstone OnDemand (csod) branded site
 #   careers_url: https://career-ohb.csod.com/ux/ats/careersite/4/home?c=career-ohb
@@ -2509,17 +2618,22 @@ search_queries:
 #   max_pages: 3                          # optional page cap (20 jobs/page, default 3, max 10)
 #   enabled: true                         # 750ms pacing between pages
 #
-# - name: Example Computrabajo Co         # LatAm general board, one host per country
-#   careers_url: https://co.computrabajo.com/trabajo-de-sistemas  # auto-detected; any search URL
-#   max_pages: 3                          # optional; default 3 is also the cap (crawl kept tight)
-#   max_jobs: 15                          # optional; default 15 is also the cap
-#   enabled: true                         # random 2-5s pause between pages
+# - name: Example Computrabajo — Argentina  # Latin America's largest general board, one site per country
+#   careers_url: https://ar.computrabajo.com/   # host picks the country (ar mx co cl pe ec uy ve bo cr do gt hn ni pa py sv pr)
+#                                         # auto-detected; or use provider: computrabajo + country: ar
+#   searchKeywords: [devops, sre]         # REQUIRED: one word/phrase or a list (max 8), one search pass each —
+#                                         # a keyword-less walk of the whole board is impractical, so there is no default
+#   searchLocation: capital-federal       # optional location slug, as in the board's own URLs
+#   max_pages: 5                          # optional page cap (20 postings/page, default 5, max 25)
+#   enabled: true                         # server-rendered; 1.5 s pacing between requests; robots.txt-clean paths only
 #
-# - name: Example Magneto365 Co           # Colombia general board
-#   careers_url: https://www.magneto365.com/co/trabajos/buscar/tecnologia  # auto-detected; any search URL
-#   max_pages: 5                          # optional page cap (20 jobs/page, default 5, max 20)
-#   max_jobs: 100                         # optional (default 100, max 500)
-#   enabled: true                         # random 1-2s pause between pages
+# - name: Example Djinni                  # Ukraine's IT job board (posted by the company or its recruiter)
+#   careers_url: https://djinni.co/jobs/  # auto-detected on djinni.co; or provider: djinni
+#   searchKeywords: [DevOps, Sysadmin]    # optional Djinni category names, one pass each (max 8) — exactly as
+#                                         # listed in https://djinni.co/jobs/rss/; an unknown one is an error.
+#                                         # Omit to read the newest 150 postings (10 pages x 15; up to 600)
+#   max_pages: 10                         # optional page cap (15 postings/page, default 10, max 40)
+#   enabled: true                         # server-rendered JSON-LD; 1 s pacing; monthly salaries annualized
 #
 # - name: Example Net-Empregos            # Portuguese general board, many employers
 #   careers_url: https://www.net-empregos.com/empregos-portugal-informatica-programacao.asp?categoria=5&zona=0  # auto-detected; a category, area or search page
@@ -2588,6 +2702,13 @@ search_queries:
 #     workplace_types: [remote, hybrid]  # optional: remote / hybrid / on-site
 #     # job_types: [vacancy_type_effective]  # optional: platform job-type ids
 #     # state: São Paulo  # optional state filter
+#     # Remote postings carry no city, state or country in this API, so the
+#     # location label is just "Remoto". A location_filter.allow list of Brazilian
+#     # states and cities drops them (16 of 42 postings for "DevOps", measured
+#     # 2026-11-06). Whether to let them through is the candidate's call: a
+#     # Brazil-only CLT remote role can still require residency. To keep them,
+#     # add "Remoto" to location_filter.allow in portals.yml by hand
+#     # (onboard-write.mjs refuses it, since "Remote" is not a place).
 #   max_pages: 5          # optional page cap per keyword (100 jobs/page, default 5, max 100)
 #   enabled: true
 #
@@ -2744,6 +2865,13 @@ search_queries:
 #   max_pages: 10         # optional page cap (20 posts/page, default 10, max 10)
 #   enabled: true
 #
+# - name: freehire                        # https://freehire.me, open source (docs/SOURCE_CREDITS.md)
+#   provider: freehire                    # keyless API: personal, non-commercial use only
+#   freehire:
+#     searches:
+#       - { countries: ar, is_tech: tech }
+#     open_within_days: 7
+#
 # - name: Himalayas
 #   provider: himalayas
 #   # Optional server-side filters (switches to https://himalayas.app/jobs/api/search):
@@ -2821,6 +2949,36 @@ search_queries:
 # - name: Hacker News "Who is hiring?"    # monthly "Ask HN: Who is hiring?" thread
 #   provider: hackernews
 #   enabled: true
+#
+# - name: Hacker News Jobs (YC)           # YC startups' job posts from news.ycombinator.com/jobs
+#   provider: hackernews-jobs             # official HN API; dated, employer-linked, newest maxItems only (default 30)
+#   maxItems: 30                          # optional, 1-60 (one request per post)
+#
+# - name: Remote Game Jobs                # remote roles in the games industry (public RSS feed)
+#   provider: remotegamejobs              # rolling window; titles split into company/role, location "Remote"
+#   maxAgeDays: 10                        # optional, default 10
+#   enabled: true
+#
+# - name: Work With Indies                # jobs at independent game studios (public RSS feed)
+#   provider: workwithindies              # location parsed from "to work from <place>"
+#   maxAgeDays: 10                        # optional, default 10
+#   enabled: true
+#
+# - name: ArtStation Jobs                 # art / games / film jobs (public JSON feed; page HTML is 403 to scanners)
+#   provider: artstation                  # location says "Remote" / "Relocation offered" when the posting does
+#   maxPages: 3                           # optional, default 3, max 10 (alias: max_pages); 100 postings/page
+#   enabled: true
+#
+# - name: Games Jobs Direct               # games-industry board, all disciplines (server-rendered HTML)
+#   provider: gamesjobsdirect             # robots.txt Crawl-Delay 5: paced 5 s/page, ~100 postings/day
+#   maxAgeDays: 2                         # optional, default 2 (alias: since_days)
+#   maxPages: 25                          # optional, default 25, max 30 (alias: max_pages); warns if it stops on the cap
+#   enabled: true
+#
+# - name: EntertainmentCareers.net        # US film/TV/media crew board (server-rendered HTML)
+#   provider: entertainmentcareers        # page 1 only per keyword — robots.txt blocks the site's own pagination
+#   searchKeywords: [video editor, colorist, editor]  # required — one search per keyword, ~25 results each
+#   enabled: true                         # "Members Only" badged listings are dropped (paywalled to candidates)
 #
 # - name: Jobspresso                      # curated remote roles (public WordPress feed)
 #   provider: jobspresso
@@ -3086,92 +3244,122 @@ search_queries:
 tracked_companies:
 
   - name: Västra Götalandsregionen
+    tags: {regions: [eu, se, nordics], sectors: [public]}
     careers_url: https://vgregion.varbi.com/se/
     enabled: true
 
   # d.vinci tenant. Disabled so copying this file does not scan it.
   - name: Hansgrohe
+    tags: {regions: [eu, dach], sectors: [manufacturing]}
     careers_url: https://hansgrohe.dvinci-hr.com/de/jobs
     enabled: false
 
   - name: YMCA of Greater Toronto
+    tags: {regions: [global], sectors: [tech]}
     careers_url: https://recruiting.ultipro.ca/YMC5001YMGT/JobBoard/7fde8f3e-7920-4d9d-8394-87bd44cc2330/
     provider: ultipro
     enabled: false
 
   - name: 4G Clinical
+    tags: {regions: [global], sectors: [tech]}
     careers_url: https://secure6.saashr.com/ta/6182998.careers?CareersSearch
     provider: ukg-ready
     enabled: false
 
   - name: ADP
+    tags: {regions: [global], sectors: [tech]}
     careers_url: https://myjobs.adp.com/apply/cx/job-listing
     provider: adp-myjobs
     enabled: false
 
   - name: Ivey Business School
+    tags: {regions: [global], sectors: [tech]}
     careers_url: https://workforcenow.adp.com/mascsr/default/mdf/recruitment/recruitment.html?cid=ffe28c5e-dcff-41b8-b801-1ae1a70edb00&ccId=19000101_000001
     provider: adp-workforcenow
     enabled: false
 
   # Polymer's public demo tenant. Disabled so copying this file does not scan it.
   - name: Aperture Labs
+    tags: {regions: [global], sectors: [tech]}
     careers_url: https://jobs.polymer.co/aperturelabs
     enabled: false
 
   # -- AI Labs & LLM providers --
 
   - name: Anthropic
+    tags: {regions: [us], sectors: [ai, tech]}
     careers_url: https://job-boards.greenhouse.io/anthropic
     api: https://boards-api.greenhouse.io/v1/boards/anthropic/jobs
     enabled: true
 
   - name: OpenAI
+    tags: {regions: [us], sectors: [ai, tech]}
     careers_url: https://openai.com/careers
     api: https://api.ashbyhq.com/posting-api/job-board/openai?includeCompensation=true
     enabled: true
 
   - name: ByteDance
+    tags: {regions: [us], sectors: [ai, tech]}
     careers_url: https://jobs.bytedance.com
     keywords: ["AI", "大模型", "Agent"]
     enabled: true
 
   - name: TikTok
+    tags: {regions: [global], sectors: [tech, media]}
     careers_url: https://lifeattiktok.com/
     notes: "Global hiring across the US, Europe, Asia and Latin America. Lists every role on its own careers site, which the scanner reads directly (no posting dates)."
     enabled: false
 
   - name: DeepSeek
+    tags: {regions: [us], sectors: [ai, tech]}
     careers_url: https://app.mokahr.com/social-recruitment/high-flyer/140576
     keywords: ["AI", "大模型", "Agent"]
     enabled: true
 
+  - name: Mercor
+    tags: {regions: [us], sectors: [ai, tech]}
+    careers_url: https://work.mercor.com/explore
+    notes: "AI-training and expert contracts for AI labs, plus engineering engagements; hourly pay. Most listings name eligible countries (written into the location), many are US-only. Applying needs a Mercor account."
+    enabled: false
+
   # -- Voice AI & Conversational AI --
 
   - name: PolyAI
+    tags: {regions: [uk], sectors: [ai, tech]}
     careers_url: https://job-boards.eu.greenhouse.io/polyai
     api: https://boards-api.greenhouse.io/v1/boards/polyai/jobs
     notes: "UK. Voice AI for enterprise contact centers."
     enabled: true
 
   - name: Parloa
+    tags: {regions: [dach, eu], sectors: [ai, tech]}
     careers_url: https://jobs.ashbyhq.com/parloa
     notes: "Berlin EMEA. Voice AI enterprise. Moved from Greenhouse to Ashby; greenhouse.io/parloa answers 404."
     enabled: true
 
   - name: Intercom
+    tags: {regions: [eu], sectors: [ai, tech]}
     careers_url: https://job-boards.greenhouse.io/intercom
     api: https://boards-api.greenhouse.io/v1/boards/intercom/jobs
     notes: "Dublin EMEA. Fin AI agent."
     enabled: true
 
+  - name: Plata
+    tags: {regions: [latam, mx], sectors: [finance, tech]}
+    careers_url: https://plata.careers/vacancy
+    api: https://boards-api.greenhouse.io/v1/boards/platacard/jobs
+    notes: "Mexico fintech/bank (Plata Card). Branded Framer front on a Greenhouse board (platacard); many remote/Worldwide roles."
+    enabled: true
+
   - name: Hume AI
+    tags: {regions: [us], sectors: [ai, tech]}
     careers_url: https://job-boards.greenhouse.io/humeai
     api: https://boards-api.greenhouse.io/v1/boards/humeai/jobs
     notes: "NYC. Empathic voice AI."
     enabled: true
 
   - name: ElevenLabs
+    tags: {regions: [us], sectors: [ai, tech]}
     careers_url: https://jobs.ashbyhq.com/elevenlabs
     scan_method: websearch
     scan_query: 'site:jobs.ashbyhq.com/elevenlabs'
@@ -3179,6 +3367,7 @@ tracked_companies:
     enabled: true
 
   - name: Deepgram
+    tags: {regions: [us], sectors: [ai, tech]}
     careers_url: https://jobs.ashbyhq.com/deepgram
     scan_method: websearch
     scan_query: 'site:deepgram.com/careers OR "deepgram" "Solutions" OR "AI Engineer" site:jobs.ashbyhq.com'
@@ -3186,6 +3375,7 @@ tracked_companies:
     enabled: true
 
   - name: Vapi
+    tags: {regions: [us], sectors: [ai, tech]}
     careers_url: https://jobs.ashbyhq.com/vapi
     scan_method: websearch
     scan_query: 'site:jobs.ashbyhq.com/vapi'
@@ -3193,6 +3383,7 @@ tracked_companies:
     enabled: true
 
   - name: Bland AI
+    tags: {regions: [us], sectors: [ai, tech]}
     careers_url: https://jobs.ashbyhq.com/bland
     scan_method: websearch
     scan_query: 'site:jobs.ashbyhq.com/bland'
@@ -3202,52 +3393,61 @@ tracked_companies:
   # -- AI-native platforms (FDE/SA teams) --
 
   - name: Retool
+    tags: {regions: [uk], sectors: [ai, tech]}
     careers_url: https://jobs.gem.com/retool
     provider: gem
     notes: "London. Popularized Deployed Engineer role."
     enabled: true
 
   - name: Gem
+    tags: {regions: [us], sectors: [ai, tech]}
     api: https://api.gem.com/job_board/v0/gem/job_posts/
     provider: gem
     notes: "San Francisco. Recruiting platform — example of Gem's documented REST Job Board API (verified vanity path, not guessed from the company name)."
     enabled: true
 
   - name: Airtable
+    tags: {regions: [us], sectors: [ai, tech]}
     careers_url: https://job-boards.greenhouse.io/airtable
     api: https://boards-api.greenhouse.io/v1/boards/airtable/jobs
     notes: "No-code + AI platform."
     enabled: true
 
   - name: Vercel
+    tags: {regions: [us], sectors: [ai, tech]}
     careers_url: https://job-boards.greenhouse.io/vercel
     api: https://boards-api.greenhouse.io/v1/boards/vercel/jobs
     notes: "AI SDK, v0.dev. Frontend AI tooling."
     enabled: true
 
   - name: Temporal
+    tags: {regions: [us], sectors: [ai, tech]}
     careers_url: https://jobs.ashbyhq.com/temporal
     notes: "Workflow orchestration."
     enabled: true
 
   - name: Arize AI
+    tags: {regions: [us], sectors: [ai, tech]}
     careers_url: https://job-boards.greenhouse.io/arizeai
     api: https://boards-api.greenhouse.io/v1/boards/arizeai/jobs
     notes: "LLMOps / AI observability."
     enabled: true
 
   - name: RunPod
+    tags: {regions: [us], sectors: [ai, tech]}
     careers_url: https://jobs.ashbyhq.com/runpod
     notes: "GPU cloud for AI."
     enabled: true
 
   - name: Weights & Biases (CoreWeave)
+    tags: {regions: [us], sectors: [ai, tech]}
     careers_url: https://job-boards.greenhouse.io/coreweave
     api: https://boards-api.greenhouse.io/v1/boards/coreweave/jobs
     notes: "Acquired by CoreWeave (announced March 2025, closed May 2025). W&B roles now live on CoreWeave's Greenhouse board. Old Lever URL (jobs.lever.co/wandb) returns 404."
     enabled: true
 
   - name: Glean
+    tags: {regions: [us], sectors: [ai, tech]}
     careers_url: https://job-boards.greenhouse.io/gleanwork
     api: https://boards-api.greenhouse.io/v1/boards/gleanwork/jobs
     notes: "Enterprise AI search."
@@ -3256,12 +3456,14 @@ tracked_companies:
   # -- Contact Center AI & CX --
 
   - name: Ada
+    tags: {regions: [ca], sectors: [ai, tech]}
     careers_url: https://job-boards.greenhouse.io/ada18
     api: https://boards-api.greenhouse.io/v1/boards/ada18/jobs
     notes: "Toronto + remote. AI customer service. The Greenhouse board is ada18 (its postings point to ada.cx); greenhouse.io/ada is gone."
     enabled: true
 
   - name: LivePerson
+    tags: {regions: [eu], sectors: [ai, tech]}
     careers_url: https://liveperson.com/company/careers
     scan_method: websearch
     scan_query: 'site:liveperson.com/careers OR "liveperson" "Solutions" OR "AI" site:job-boards.greenhouse.io'
@@ -3269,6 +3471,7 @@ tracked_companies:
     enabled: true
 
   - name: Sierra
+    tags: {regions: [us], sectors: [ai, tech]}
     careers_url: https://jobs.ashbyhq.com/sierra
     scan_method: websearch
     scan_query: '"sierra.ai" "AI" "Forward Deployed" OR "Applied" OR "Solutions" site:jobs.ashbyhq.com'
@@ -3276,6 +3479,7 @@ tracked_companies:
     enabled: true
 
   - name: Decagon
+    tags: {regions: [us], sectors: [ai, tech]}
     careers_url: https://jobs.ashbyhq.com/decagon
     scan_method: websearch
     scan_query: '"decagon" "AI" "Forward Deployed" OR "Solutions" site:jobs.ashbyhq.com'
@@ -3285,30 +3489,35 @@ tracked_companies:
   # -- Enterprise comms & contact center --
 
   - name: Talkdesk
+    tags: {regions: [eu], sectors: [tech]}
     careers_url: https://www.talkdesk.com/careers
     api: https://boards-api.greenhouse.io/v1/boards/talkdesk2/jobs
     notes: "Lisbon. Contact center AI. EMEA friendly."
     enabled: true
 
   - name: Twilio
+    tags: {regions: [us], sectors: [tech]}
     careers_url: https://jobs.twilio.com
     api: https://boards-api.greenhouse.io/v1/boards/twilio/jobs
     notes: "Voice/messaging infrastructure."
     enabled: true
 
   - name: Dialpad
+    tags: {regions: [us], sectors: [tech]}
     careers_url: https://www.dialpad.com/careers
     api: https://boards-api.greenhouse.io/v1/boards/dialpad/jobs
     notes: "Voice AI for business comms."
     enabled: true
 
   - name: Gong
+    tags: {regions: [us], sectors: [tech]}
     careers_url: https://www.gong.io/careers
     api: https://boards-api.greenhouse.io/v1/boards/gongio/jobs
     notes: "Revenue intelligence with voice AI."
     enabled: true
 
   - name: Genesys
+    tags: {regions: [us], sectors: [tech]}
     careers_url: https://www.genesys.com/careers
     scan_method: websearch
     scan_query: 'site:genesys.com/careers "AI" "Solutions Architect" OR "AI Engineer"'
@@ -3316,6 +3525,7 @@ tracked_companies:
     enabled: true
 
   - name: Salesforce
+    tags: {regions: [us], sectors: [tech]}
     careers_url: https://careers.salesforce.com
     scan_method: websearch
     scan_query: 'site:careers.salesforce.com "Forward Deployed" OR "AI Engineer" OR "Agentforce"'
@@ -3325,6 +3535,7 @@ tracked_companies:
   # -- AI infra & LLMOps --
 
   - name: Langfuse
+    tags: {regions: [dach, eu], sectors: [ai, tech]}
     careers_url: https://langfuse.com/careers
     scan_method: websearch
     scan_query: '"langfuse" careers OR jobs "engineer" OR "solutions"'
@@ -3332,6 +3543,7 @@ tracked_companies:
     enabled: true
 
   - name: Lindy
+    tags: {regions: [us], sectors: [ai, tech]}
     careers_url: https://jobs.ashbyhq.com/lindy
     scan_method: websearch
     scan_query: '"lindy.ai" "AI" "Forward Deployed" OR "Solutions" site:jobs.ashbyhq.com'
@@ -3339,6 +3551,7 @@ tracked_companies:
     enabled: false
 
   - name: Cognigy
+    tags: {regions: [dach, eu], sectors: [ai, tech]}
     careers_url: https://careers.cognigy.com
     scan_method: websearch
     scan_query: '"cognigy" careers "AI" OR "Solutions" OR "Engineer"'
@@ -3346,6 +3559,7 @@ tracked_companies:
     enabled: true
 
   - name: Speechmatics
+    tags: {regions: [uk], sectors: [ai, tech]}
     careers_url: https://job-boards.greenhouse.io/speechmatics
     api: https://boards-api.greenhouse.io/v1/boards/speechmatics/jobs
     notes: "Cambridge UK. Speech recognition platform."
@@ -3354,6 +3568,7 @@ tracked_companies:
   # -- No-Code/Low-Code & Automation --
 
   - name: n8n
+    tags: {regions: [dach, eu], sectors: [tech]}
     careers_url: https://jobs.ashbyhq.com/n8n
     scan_method: websearch
     scan_query: 'site:jobs.ashbyhq.com/n8n'
@@ -3361,6 +3576,7 @@ tracked_companies:
     enabled: true
 
   - name: Zapier
+    tags: {regions: [us], sectors: [tech]}
     careers_url: https://jobs.ashbyhq.com/zapier
     scan_method: websearch
     scan_query: 'site:jobs.ashbyhq.com/zapier'
@@ -3368,18 +3584,21 @@ tracked_companies:
     enabled: true
 
   - name: Make.com (Celonis)
+    tags: {regions: [us], sectors: [tech]}
     careers_url: https://www.make.com/en/careers
     api: https://boards-api.greenhouse.io/v1/boards/make/jobs
     notes: "Celonis parent company. Automation platform."
     enabled: true
 
   - name: Boomi
+    tags: {regions: [us], sectors: [tech]}
     careers_url: https://job-boards.greenhouse.io/boomilp
     api: https://boards-api.greenhouse.io/v1/boards/boomilp/jobs
     notes: "Integration and automation platform."
     enabled: true
 
   - name: ServiceNow
+    tags: {regions: [us], sectors: [ai, tech]}
     # Its SmartRecruiters Posting API host disallows crawlers in robots.txt;
     # the careers site's own sitemap is open to all agents and lists every
     # live job. Detail pages challenge non-browser clients, so titles come
@@ -3395,16 +3614,19 @@ tracked_companies:
   # -- Ashby-based (Playwright direct) --
 
   - name: Cohere
+    tags: {regions: [global], sectors: [tech]}
     careers_url: https://jobs.ashbyhq.com/cohere
     notes: "AI/LLM provider. Toronto + remote."
     enabled: true
 
   - name: LangChain
+    tags: {regions: [global], sectors: [tech]}
     careers_url: https://jobs.ashbyhq.com/langchain
     notes: "LangChain/LangSmith framework."
     enabled: true
 
   - name: Pinecone
+    tags: {regions: [global], sectors: [tech]}
     careers_url: https://jobs.ashbyhq.com/pinecone
     notes: "Vector database."
     enabled: true
@@ -3412,11 +3634,13 @@ tracked_companies:
   # -- Lever-based (Playwright direct) --
 
   - name: Mistral AI
+    tags: {regions: [global], sectors: [tech]}
     careers_url: https://jobs.ashbyhq.com/mistral.ai
     notes: "Paris. European AI lab. Moved from Lever to Ashby (mistral.ai/careers links here)."
     enabled: true
 
   - name: Palantir
+    tags: {regions: [global], sectors: [tech]}
     careers_url: https://jobs.lever.co/palantir
     notes: "FDE roles. Mostly US/London."
     enabled: true
@@ -3424,39 +3648,46 @@ tracked_companies:
   # -- Canada / Vancouver tech & AI --
 
   - name: Later
+    tags: {regions: [ca], sectors: [tech, ai]}
     careers_url: https://job-boards.greenhouse.io/later
     api: https://boards-api.greenhouse.io/v1/boards/later/jobs
     notes: "Vancouver/Toronto. Social media and creator platform."
     enabled: true
 
   - name: Safari AI
+    tags: {regions: [ca], sectors: [tech, ai]}
     careers_url: https://job-boards.greenhouse.io/safariai
     api: https://boards-api.greenhouse.io/v1/boards/safariai/jobs
     notes: "Miami HQ / Vancouver engineering. Computer vision AI for operations in the physical economy. Disabled 2026-12-08: the Greenhouse board answers 404 and safari.ai redirects to a domain marketplace."
     enabled: false
 
   - name: Hootsuite
+    tags: {regions: [ca], sectors: [tech, ai]}
     careers_url: https://job-boards.greenhouse.io/hootsuite
     api: https://boards-api.greenhouse.io/v1/boards/hootsuite/jobs
     notes: "Vancouver. Social media management platform."
     enabled: true
 
   - name: Klue
+    tags: {regions: [ca], sectors: [tech, ai]}
     careers_url: https://jobs.ashbyhq.com/klue
     notes: "Vancouver. Competitive intelligence SaaS."
     enabled: true
 
   - name: Glacis AI
+    tags: {regions: [ca], sectors: [tech, ai]}
     careers_url: https://jobs.ashbyhq.com/glacis-ai
     notes: "Ho Chi Minh City. AI agents for supply chain and logistics workflows."
     enabled: true
 
   - name: Sanctuary AI
+    tags: {regions: [ca], sectors: [tech, ai]}
     careers_url: https://jobs.lever.co/sanctuary
     notes: "Vancouver. Humanoid robotics and embodied AI."
     enabled: false
 
   - name: Semios
+    tags: {regions: [ca], sectors: [tech, ai]}
     careers_url: https://apply.workable.com/semios/
     scan_method: websearch
     scan_query: 'site:apply.workable.com/semios'
@@ -3464,6 +3695,7 @@ tracked_companies:
     enabled: true
 
   - name: Ratehub
+    tags: {regions: [ca], sectors: [tech, ai]}
     careers_url: https://ratehubinc.applytojob.com/apply
     notes: "Toronto. Personal finance comparison platform (mortgages, credit cards, insurance)."
     enabled: true
@@ -3471,16 +3703,19 @@ tracked_companies:
   # -- European tech (EMEA-friendly) --
 
   - name: Factorial
+    tags: {regions: [eu], sectors: [tech]}
     careers_url: https://careers.factorialhr.com
     notes: "Barcelona. HR SaaS unicorn. Its own board on its own ATS (provider: factorial)."
     enabled: true
 
   - name: Productsup
+    tags: {regions: [dach], sectors: [tech]}
     careers_url: https://productsup.careers.hibob.com/jobs
     notes: "Berlin. Product content syndication SaaS."
     enabled: true
 
   - name: Attio
+    tags: {regions: [eu], sectors: [tech]}
     careers_url: https://jobs.ashbyhq.com/attio
     scan_method: websearch
     scan_query: 'site:attio.com/careers OR site:jobs.ashbyhq.com/attio'
@@ -3488,11 +3723,13 @@ tracked_companies:
     enabled: true
 
   - name: Tinybird
+    tags: {regions: [eu], sectors: [tech]}
     careers_url: https://jobs.lever.co/tinybird
     notes: "Remote. Real-time data platform."
     enabled: true
 
   - name: Clarity AI
+    tags: {regions: [eu], sectors: [tech]}
     careers_url: https://jobs.lever.co/clarity-ai
     scan_method: websearch
     scan_query: 'site:clarity.ai/careers OR site:jobs.lever.co/clarity-ai'
@@ -3500,6 +3737,7 @@ tracked_companies:
     enabled: false
 
   - name: Travelperk
+    tags: {regions: [eu], sectors: [tech]}
     careers_url: https://jobs.ashbyhq.com/perk
     scan_method: websearch
     scan_query: 'site:jobs.ashbyhq.com/perk'
@@ -3507,11 +3745,13 @@ tracked_companies:
     enabled: true
 
   - name: Channable
+    tags: {regions: [eu], sectors: [tech]}
     careers_url: https://channable.recruitee.com
     notes: "Utrecht. Product feed management for e-commerce."
     enabled: true
 
   - name: Shiji Group
+    tags: {regions: [eu], sectors: [tech]}
     careers_url: https://shijigroup.zohorecruit.com/jobs/Careers
     notes: "Katowice / Barcelona. International hubs of a Beijing-based hospitality technology group."
     # The board page carries every opening inline (about 2 MB) and takes 6-48s to
@@ -3520,19 +3760,13 @@ tracked_companies:
     enabled: true
 
   - name: Remote
+    tags: {regions: [global], sectors: [tech], remote: friendly}
     careers_url: https://apply.remote.com/jobs
     notes: "Fully remote. Employer-of-record / global HR platform. Each posting names its hiring regions (EMEA, NORAM, LATAM, APAC)."
     enabled: true
 
-  - name: EPAM Systems
-    careers_url: https://careers.epam.com/en/jobs
-    provider: epam
-    epam:
-      countries: [DE]   # example: postings in Germany; omit for every country
-    notes: "Newtown, PA HQ; offices and remote roles across Europe, the Americas and Asia. Software engineering and IT consulting. Lists its roles on its own careers site, which the scanner reads directly."
-    enabled: false
-
   - name: ALDI Nord
+    tags: {regions: [dach], sectors: [commerce, tech]}
     careers_url: https://www.aldi-nord.de/karriere/jobs.html
     aldi_nord:
       categories: ['10420', '19000']   # example: Tech & IT, Data Analytics & Research; omit for every category
@@ -3540,11 +3774,13 @@ tracked_companies:
     enabled: false
 
   - name: AMCS Group
+    tags: {regions: [eu], sectors: [tech]}
     careers_url: https://amcsgroup.hirehive.com/
     notes: "Limerick / Dublin / Berlin. Software for the waste, recycling and utilities industry."
     enabled: true
 
   - name: Avalara
+    tags: {regions: [us, global], sectors: [tech, finance]}
     careers_url: https://app.careerpuck.com/job-board/avalara
     notes: "Remote / US / India. Tax compliance software. Board hosted on CareerPuck; job links go to the employer's own ATS."
     enabled: false
@@ -3558,6 +3794,7 @@ tracked_companies:
   # -- DACH AI labs & frontier model providers --
 
   - name: Aleph Alpha
+    tags: {regions: [dach], sectors: [ai, tech]}
     careers_url: https://jobs.ashbyhq.com/AlephAlpha
     scan_method: websearch
     scan_query: 'site:jobs.ashbyhq.com/AlephAlpha'
@@ -3565,6 +3802,7 @@ tracked_companies:
     enabled: true
 
   - name: DeepL
+    tags: {regions: [dach], sectors: [ai, tech]}
     careers_url: https://jobs.ashbyhq.com/DeepL
     scan_method: websearch
     scan_query: 'site:jobs.ashbyhq.com/DeepL'
@@ -3572,11 +3810,13 @@ tracked_companies:
     enabled: true
 
   - name: Black Forest Labs
+    tags: {regions: [dach], sectors: [ai, tech]}
     careers_url: https://jobs.ashbyhq.com/black-forest-labs
     notes: "Freiburg DE / SF. FLUX image models, ex-Stable Diffusion team."
     enabled: true
 
   - name: Helsing
+    tags: {regions: [dach], sectors: [ai, tech]}
     careers_url: https://job-boards.greenhouse.io/helsing
     api: https://boards-api.greenhouse.io/v1/boards/helsing/jobs
     notes: "Munich / Berlin / London / Paris. Defence AI unicorn. 100+ roles, ML & FDE."
@@ -3585,29 +3825,34 @@ tracked_companies:
   # -- DACH enterprise & SaaS (AI-heavy) --
 
   - name: Celonis
+    tags: {regions: [dach], sectors: [tech]}
     careers_url: https://job-boards.greenhouse.io/celonis
     api: https://boards-api.greenhouse.io/v1/boards/celonis/jobs
     notes: "Munich / NYC. Process intelligence, Applied AI Engineer roles, Field CTOs."
     enabled: true
 
   - name: Contentful
+    tags: {regions: [dach], sectors: [tech]}
     careers_url: https://job-boards.greenhouse.io/contentful
     api: https://boards-api.greenhouse.io/v1/boards/contentful/jobs
     notes: "Berlin / Denver. Headless CMS, AI content workflows."
     enabled: true
 
   - name: GetYourGuide
+    tags: {regions: [dach], sectors: [tech]}
     careers_url: https://jobs.ashbyhq.com/GetYourGuide
     notes: "Berlin. Travel marketplace, ML & data platform roles. Moved from Greenhouse to Ashby; greenhouse.io/getyourguide is live but empty."
     enabled: true
 
   - name: HelloFresh
+    tags: {regions: [dach], sectors: [tech]}
     careers_url: https://job-boards.greenhouse.io/hellofresh
     api: https://boards-api.greenhouse.io/v1/boards/hellofresh/jobs
     notes: "Berlin. Meal kit unicorn, large data/ML org."
     enabled: true
 
   - name: Allianz
+    tags: {regions: [dach], sectors: [tech]}
     careers_url: https://careers.allianz.com
     provider: phenom
     notes: "Munich. Insurance group."
@@ -3616,29 +3861,34 @@ tracked_companies:
   # -- DACH fintech --
 
   - name: N26
+    tags: {regions: [dach], sectors: [finance, tech]}
     careers_url: https://job-boards.greenhouse.io/n26
     api: https://boards-api.greenhouse.io/v1/boards/n26/jobs
     notes: "Berlin / Barcelona. Mobile bank, ~50 roles, ML & risk."
     enabled: true
 
   - name: Trade Republic
+    tags: {regions: [dach], sectors: [finance, tech]}
     careers_url: https://job-boards.greenhouse.io/traderepublicbank
     api: https://boards-api.greenhouse.io/v1/boards/traderepublicbank/jobs
     notes: "Berlin / London / Paris. Neobroker, ~50 roles, platform & data."
     enabled: true
 
   - name: SumUp
+    tags: {regions: [dach], sectors: [finance, tech]}
     careers_url: https://job-boards.greenhouse.io/sumup
     api: https://boards-api.greenhouse.io/v1/boards/sumup/jobs
     notes: "Berlin / London. Payments fintech, EU + LATAM hiring."
     enabled: true
 
   - name: Qonto
+    tags: {regions: [dach], sectors: [finance, tech]}
     careers_url: https://jobs.ashbyhq.com/qonto
     notes: "Paris / Berlin / Barcelona / Milan. SMB neobank, MLOps for AI Product roles. Moved from Lever to Ashby (qonto.com/en/careers links here)."
     enabled: true
 
   - name: Deutsche Börse
+    tags: {regions: [dach, eu], sectors: [finance, tech]}
     careers_url: https://careers.deutsche-boerse.com/
     provider: talents-connect
     notes: "Frankfurt / Prague / Luxembourg. Exchange and post-trade group (Clearstream, Eurex), IT and QA roles, English postings."
@@ -3647,11 +3897,13 @@ tracked_companies:
   # -- DACH logistics / mobility --
 
   - name: Forto
+    tags: {regions: [dach], sectors: [logistics]}
     careers_url: https://jobs.ashbyhq.com/forto
     notes: "Berlin DE. Digital freight forwarder, product & data roles, German + English."
     enabled: true
 
   - name: Mubea
+    tags: {regions: [dach, eu], sectors: [tech]}
     careers_url: https://mubeacareers.recruitmentplatform.com/
     notes: "Attendorn DE. Automotive and aerospace components, engineering and plant roles across DE, CZ, PL, MX, US."
     enabled: false
@@ -3659,13 +3911,15 @@ tracked_companies:
   # -- DACH IT services / digital transformation consulting --
 
   - name: Nortal
+    tags: {regions: [dach], sectors: [consulting, tech]}
     careers_url: https://careers-en-nortal.icims.com/jobs/search?ss=1  # any *.icims.com host
-    notes: "Tallinn HQ, German offices. Digital transformation consulting."
+    notes: "Tallinn HQ, German offices. Digital transformation consulting. This English-language board also carries the Ukraine, Finland, Estonia, Poland, Serbia and Bulgaria roles (careers.nortal.com/ukraine lists the same postings)."
     enabled: true
 
   # -- Switzerland / Austria AI --
 
   - name: Lakera
+    tags: {regions: [dach], sectors: [ai, tech]}
     careers_url: https://jobs.ashbyhq.com/lakera.ai
     scan_method: websearch
     scan_query: 'site:jobs.ashbyhq.com/lakera.ai'
@@ -3673,12 +3927,14 @@ tracked_companies:
     enabled: true
 
   - name: Scandit
+    tags: {regions: [dach], sectors: [ai, tech]}
     careers_url: https://job-boards.greenhouse.io/scandit
     api: https://boards-api.greenhouse.io/v1/boards/scandit/jobs
     notes: "Zurich CH. Computer vision / smart data capture, ML roles."
     enabled: true
 
   - name: Cradle
+    tags: {regions: [dach], sectors: [ai, tech]}
     careers_url: https://jobs.ashbyhq.com/cradlebio
     scan_method: websearch
     scan_query: 'site:jobs.ashbyhq.com/cradlebio'
@@ -3688,6 +3944,7 @@ tracked_companies:
   # -- France AI ecosystem --
 
   - name: Hugging Face
+    tags: {regions: [fr, eu], sectors: [ai, tech]}
     careers_url: https://apply.workable.com/huggingface/
     scan_method: websearch
     scan_query: 'site:apply.workable.com/huggingface'
@@ -3695,6 +3952,7 @@ tracked_companies:
     enabled: true
 
   - name: Photoroom
+    tags: {regions: [fr, eu], sectors: [ai, tech]}
     careers_url: https://jobs.ashbyhq.com/photoroom
     scan_method: websearch
     scan_query: 'site:jobs.ashbyhq.com/photoroom'
@@ -3702,21 +3960,25 @@ tracked_companies:
     enabled: true
 
   - name: Pigment
+    tags: {regions: [fr, eu], sectors: [ai, tech]}
     careers_url: https://jobs.lever.co/pigment
     notes: "Paris FR / NYC / London. AI-powered FP&A planning platform."
     enabled: true
 
   - name: Diabeloop
+    tags: {regions: [fr], sectors: [ai, tech]}
     careers_url: https://diabeloop.taleez.com
     notes: "Grenoble FR. AI-driven automated insulin delivery (closed-loop algorithm) — Taleez careers site."
     enabled: false   # live Taleez board, no open posting when added (2026-11-13)
 
   - name: Diabolocom
+    tags: {regions: [fr, eu], sectors: [ai, tech]}
     careers_url: https://jobs.eu.lever.co/diabolocom
     notes: "Paris FR. AI-native contact center (CCaaS) platform — Frost & Sullivan 2026 AI CX Leader in Europe; hybrid LLM/SLM architecture powering Agent Assist, Voice Analytics, and automated QA."
     enabled: true
 
   - name: Doctolib
+    tags: {regions: [fr, eu, dach], sectors: [tech]}
     careers_url: https://jobs.ashbyhq.com/doctolib
     notes: "Paris FR / Berlin DE / Nantes / Milan. European healthtech: patient booking, practice software, AI medical assistant."
     enabled: true
@@ -3724,29 +3986,34 @@ tracked_companies:
   # -- UK & Ireland AI (EU-friendly hiring) --
 
   - name: Wayve
+    tags: {regions: [uk, eu], sectors: [ai, tech]}
     careers_url: https://jobs.ashbyhq.com/wayve
     notes: "London UK. Embodied AI for self-driving, ML & robotics roles."
     enabled: true
 
   - name: Isomorphic Labs
+    tags: {regions: [uk, eu], sectors: [ai, tech]}
     careers_url: https://job-boards.greenhouse.io/isomorphiclabs
     api: https://boards-api.greenhouse.io/v1/boards/isomorphiclabs/jobs
     notes: "London / Lausanne / Cambridge MA. DeepMind spin-out for drug discovery AI."
     enabled: true
 
   - name: PhysicsX
+    tags: {regions: [uk, eu], sectors: [ai, tech]}
     careers_url: https://job-boards.greenhouse.io/physicsx
     api: https://boards-api.greenhouse.io/v1/boards/physicsx/jobs
     notes: "London UK. Physics-informed ML for engineering, ~40 roles."
     enabled: true
 
   - name: Stability AI
+    tags: {regions: [uk, eu], sectors: [ai, tech]}
     careers_url: https://job-boards.greenhouse.io/stabilityai
     api: https://boards-api.greenhouse.io/v1/boards/stabilityai/jobs
     notes: "London / SF. Generative AI image/video research lab."
     enabled: true
 
   - name: Synthesia
+    tags: {regions: [uk, eu], sectors: [ai, tech]}
     careers_url: https://jobs.ashbyhq.com/synthesia
     scan_method: websearch
     scan_query: 'site:jobs.ashbyhq.com/synthesia OR site:job-boards.greenhouse.io/synthesia'
@@ -3754,6 +4021,7 @@ tracked_companies:
     enabled: true
 
   - name: Faculty
+    tags: {regions: [uk, eu], sectors: [ai, tech]}
     careers_url: https://jobs.ashbyhq.com/faculty
     scan_method: websearch
     scan_query: 'site:jobs.ashbyhq.com/faculty'
@@ -3761,6 +4029,7 @@ tracked_companies:
     enabled: true
 
   - name: Causaly
+    tags: {regions: [uk, eu], sectors: [ai, tech]}
     careers_url: https://jobs.ashbyhq.com/causaly
     scan_method: websearch
     scan_query: 'site:jobs.ashbyhq.com/causaly'
@@ -3770,6 +4039,7 @@ tracked_companies:
   # -- Nordics AI --
 
   - name: Lovable
+    tags: {regions: [nordics, eu], sectors: [ai, tech]}
     careers_url: https://jobs.ashbyhq.com/lovable
     scan_method: websearch
     scan_query: 'site:jobs.ashbyhq.com/lovable'
@@ -3777,6 +4047,7 @@ tracked_companies:
     enabled: true
 
   - name: Legora
+    tags: {regions: [nordics, eu], sectors: [ai, tech]}
     careers_url: https://jobs.ashbyhq.com/legora
     scan_method: websearch
     scan_query: 'site:jobs.ashbyhq.com/legora'
@@ -3784,11 +4055,13 @@ tracked_companies:
     enabled: true
 
   - name: Spotify
+    tags: {regions: [nordics, eu], sectors: [ai, tech]}
     careers_url: https://jobs.lever.co/spotify
     notes: "Stockholm SE / NYC / London. Audio platform, large ML/personalization org."
     enabled: true
 
   - name: Vinted
+    tags: {regions: [nordics, eu], sectors: [ai, tech]}
     careers_url: https://careers.vinted.com
     scan_method: websearch
     scan_query: 'site:careers.vinted.com/jobs'
@@ -3798,6 +4071,7 @@ tracked_companies:
   # -- ATS migration refreshes (2026-08): boards moved off Greenhouse/Lever --
 
   - name: Revolut
+    tags: {regions: [global], sectors: [tech]}
     careers_url: https://www.revolut.com/careers
     scan_method: websearch
     scan_query: 'site:revolut.com/careers "Java" OR "Backend" OR "Platform" OR "Engineer"'
@@ -3805,17 +4079,20 @@ tracked_companies:
     enabled: true
 
   - name: Klarna
+    tags: {regions: [global], sectors: [tech]}
     careers_url: https://jobs.deel.com/klarna
     notes: "Stockholm. Fintech. Hosted on the Deel job board (jobs.deel.com/<slug>); the scanner reads it directly."
     enabled: true
 
   - name: Bolt
+    tags: {regions: [global], sectors: [tech]}
     careers_url: https://bolt.eu/en/careers/positions/
     provider: bolt
     notes: "Tallinn. Ride-hailing/mobility. Lists its roles on its own site, which the scanner reads directly (every position is in one page); the Ashby board named Bolt has no postings."
     enabled: true
 
   - name: Bosch
+    tags: {regions: [global], sectors: [tech]}
     careers_url: https://jobs.bosch.com
     api: https://careers.smartrecruiters.com/BoschGroup
     max_pages: 60          # about 5,100 postings, past the default 50-page cap
@@ -3823,6 +4100,7 @@ tracked_companies:
     enabled: true
 
   - name: BMW Group
+    tags: {regions: [global], sectors: [tech]}
     careers_url: https://jobs.bmwgroup.com
     provider: successfactors
     api: https://jobs.bmwgroup.com
@@ -3830,12 +4108,14 @@ tracked_companies:
     enabled: true
 
   - name: Böllhoff
+    tags: {regions: [dach], sectors: [tech]}
     careers_url: https://jobs.boellhoff.com/stellenangebote.html
     provider: rexx
     notes: "Bielefeld. Fastening and assembly technology. rexx systems job portal; the list page carries location, an Atom feed adds posting dates."
     enabled: false
 
   - name: CARIAD (Volkswagen)
+    tags: {regions: [global], sectors: [tech]}
     careers_url: https://jobs.volkswagen-group.com/cariad
     provider: successfactors
     api: https://jobs.volkswagen-group.com
@@ -3843,6 +4123,7 @@ tracked_companies:
     enabled: true
 
   - name: Shopify
+    tags: {regions: [global], sectors: [tech]}
     careers_url: https://www.shopify.com/careers
     scan_method: websearch
     scan_query: 'site:shopify.com/careers OR site:shopify.com/careers/* "Engineer" OR "Backend" OR "Platform"'
@@ -3850,6 +4131,7 @@ tracked_companies:
     enabled: true
 
   - name: Aiven
+    tags: {regions: [global], sectors: [tech]}
     careers_url: https://aiven.io/careers
     scan_method: websearch
     scan_query: 'site:aiven.io/careers "Engineer" OR "Backend" OR "Platform"'
@@ -3857,6 +4139,7 @@ tracked_companies:
     enabled: true
 
   - name: Zendesk
+    tags: {regions: [global], sectors: [tech]}
     careers_url: https://careers.zendesk.com
     scan_method: websearch
     scan_query: 'site:careers.zendesk.com "Engineer" OR "Backend" OR "Platform"'
@@ -3864,11 +4147,13 @@ tracked_companies:
     enabled: true
 
   - name: Mollie
+    tags: {regions: [global], sectors: [tech]}
     careers_url: https://jobs.ashbyhq.com/mollie
     notes: "Amsterdam. Payments fintech."
     enabled: true
 
   - name: MessageBird
+    tags: {regions: [global], sectors: [tech]}
     careers_url: https://bird.com/careers
     scan_method: websearch
     scan_query: 'site:bird.com/careers "Engineer" OR "Backend" OR "Platform"'
@@ -3876,6 +4161,7 @@ tracked_companies:
     enabled: true
 
   - name: Tiqets
+    tags: {regions: [global], sectors: [tech]}
     careers_url: https://www.tiqets.com/jobs
     scan_method: websearch
     scan_query: 'site:tiqets.com/jobs "Engineer" OR "Backend" OR "Platform"'
@@ -3883,11 +4169,13 @@ tracked_companies:
     enabled: true
 
   - name: Hotjar
+    tags: {regions: [global], sectors: [tech]}
     careers_url: https://jobs.lever.co/contentsquare
     notes: "Remote EU. Analytics, part of Contentsquare. Lever board jobs.lever.co/contentsquare."
     enabled: true
 
   - name: Toggl
+    tags: {regions: [global], sectors: [tech]}
     careers_url: https://jobs.ashbyhq.com/toggl
     ashby:
       embed: true        # the board is live but its public posting API answers 404
@@ -3895,6 +4183,7 @@ tracked_companies:
     enabled: true
 
   - name: Doist
+    tags: {regions: [global], sectors: [tech]}
     careers_url: https://jobs.ashbyhq.com/todoist-inc
     notes: "Remote global. Productivity (Todoist). Moved from Workable to Ashby (todoist.com/careers links here)."
     enabled: true
@@ -3902,6 +4191,7 @@ tracked_companies:
   # -- Denmark AI / tech --
 
   - name: Corti
+    tags: {regions: [dk, eu], sectors: [ai, tech]}
     careers_url: https://jobs.ashbyhq.com/corti
     scan_method: websearch
     scan_query: 'site:jobs.ashbyhq.com/corti'
@@ -3909,6 +4199,7 @@ tracked_companies:
     enabled: true
 
   - name: Pleo
+    tags: {regions: [dk, eu], sectors: [ai, tech]}
     careers_url: https://jobs.ashbyhq.com/pleo
     scan_method: websearch
     scan_query: 'site:jobs.ashbyhq.com/pleo'
@@ -3916,24 +4207,28 @@ tracked_companies:
     enabled: true
 
   - name: Templafy
+    tags: {regions: [dk, eu], sectors: [ai, tech]}
     careers_url: https://templafy.teamtailor.com
     notes: "Copenhagen DK. Document-generation / content-enablement platform. Moved from Greenhouse to Teamtailor (templafy.com careers links here)."
     enabled: true
 
   # Trakstar Hire's public demo client. Disabled so copying this file does not scan the demo board.
   - name: Trakstar demo board
+    tags: {regions: [global], sectors: [tech]}
     careers_url: https://demoaccount.hire.trakstar.com
     enabled: false
 
   # -- Iberia AI --
 
   - name: Amplemarket
+    tags: {regions: [es, eu], sectors: [ai, tech]}
     careers_url: https://job-boards.greenhouse.io/amplemarket
     api: https://boards-api.greenhouse.io/v1/boards/amplemarket/jobs
     notes: "Lisbon PT / Remote. AI-native sales platform."
     enabled: true
 
   - name: Naturgy
+    tags: {regions: [es, eu, latam], sectors: [energy]}
     careers_url: https://career5.successfactors.eu/career?company=C0000880172P
     notes: "Madrid/Barcelona and Latin America. Energy utility. SAP-hosted classic SuccessFactors board (27 postings on 2026-11-18, Spanish and Brazilian); no place in the list, so filter by title."
     enabled: true
@@ -3941,6 +4236,7 @@ tracked_companies:
   # -- Spain (Bizneo HR career pages) --
 
   - name: Bit2Me
+    tags: {regions: [es, eu], sectors: [finance, tech]}
     careers_url: https://empleo.bit2me.com/jobs
     provider: bizneo
     notes: "Madrid / Remote. Crypto exchange. Bizneo HR career site on its own domain (3 postings on 2026-11-18)."
@@ -3949,6 +4245,7 @@ tracked_companies:
   # -- Spain (Viterbit career sites) --
 
   - name: Prosegur
+    tags: {regions: [es, eu, latam], sectors: [security, logistics]}
     careers_url: https://careers.prosegur.com/
     provider: viterbit
     notes: "Madrid. Security and cash logistics group; the whole board (all countries) in one request."
@@ -3957,6 +4254,7 @@ tracked_companies:
   # -- Italy (Zucchetti InRecruiting career pages) --
 
   - name: Maggioli
+    tags: {regions: [it, eu], sectors: [tech]}
     careers_url: https://maggioli.intervieweb.it/it/career
     notes: "Santarcangelo di Romagna IT. Software and services for public administration; developer, data and analyst roles across Italy."
     enabled: false
@@ -3964,6 +4262,7 @@ tracked_companies:
   # -- Spain (Velora HR career sites) --
 
   - name: Calidad Pascual
+    tags: {regions: [es, eu], sectors: [commerce]}
     careers_url: https://pascual.career.velorahr.com/calidad-pascual-248
     notes: "Madrid. Food and dairy group (Pascual, Cafés Saula, Priégola); a few dozen offers at most, mostly operations, supply chain and administration. Velora HR is a Spanish ATS."
     enabled: false
@@ -3971,42 +4270,50 @@ tracked_companies:
   # -- Europe (concludis, CVWarehouse, HRlab, Lucca, Odoo, onlyfy, prospective.ch, Umantis career sites; checked 2026-12-09) --
 
   - name: TOPTICA Photonics
+    tags: {regions: [eu, dach], sectors: [manufacturing, aerospace]}
     careers_url: https://careers.toptica.com/prj/lst/a181a603769c1f98ad927e7367c7aa51/GesamtlisteOffenePositionen.htm
     provider: concludis
     notes: "Gräfelfing / Munich. Laser systems. concludis board on its own host (47 postings on 2026-12-09, 2 pages); the list has no place."
     enabled: false
 
   - name: Antwerp Space
+    tags: {regions: [eu], sectors: [aerospace]}
     careers_url: https://jobpage.cvwarehouse.com/?companyGuid=cb184417-1e4e-4b70-850f-be503d361263
     notes: "Hoboken (Antwerp). Space electronics. CVWarehouse job page (12 postings on 2026-12-09, full texts in the list)."
     enabled: false
 
   - name: Swagelok B.E.S.T. Munich
+    tags: {regions: [eu, dach], sectors: [manufacturing]}
     careers_url: https://app.hrlab.de/en/jobs/karriere-best-fs
     notes: "Garching. Fluid systems. HRlab vacancy list (3 postings on 2026-12-09); the list has no place, hrlab.fetchDetails fills it."
     enabled: false
 
   - name: Atmos Space Cargo
+    tags: {regions: [eu, dach], sectors: [aerospace]}
     careers_url: https://jobs.world.luccasoftware.com/atmos-space-cargo
     notes: "Lichtenau (Bavaria). Return capsules. Lucca Talent board (27 postings on 2026-12-09)."
     enabled: false
 
   - name: Arkadia Space
+    tags: {regions: [eu, es], sectors: [aerospace]}
     careers_url: https://arkadia-space.odoo.com/jobs
     notes: "Castellon de la Plana (Spain). Propulsion. Odoo Recruitment website (11 postings on 2026-12-09)."
     enabled: false
 
   - name: EUMETSAT
+    tags: {regions: [eu, dach], sectors: [aerospace, public]}
     careers_url: https://eumetsat.onlyfy.jobs/en
     notes: "Darmstadt. Meteorological satellites. onlyfy career site (9 postings on 2026-12-09)."
     enabled: false
 
   - name: Pilatus Aircraft
+    tags: {regions: [eu, dach], sectors: [aerospace, manufacturing]}
     careers_url: https://pilatus.prospective.ch/
     notes: "Stans (Switzerland). Aircraft. prospective.ch classic paged list (22 pages of 10 on 2026-12-09)."
     enabled: false
 
   - name: Alfred-Wegener-Institut
+    tags: {regions: [eu, dach], sectors: [public, research]}
     careers_url: https://jobs.awi.de/Jobs/All
     provider: umantis
     notes: "Bremerhaven. Polar research. Abacus Umantis careers page on its own host (explicit provider); the list has no labelled place."
@@ -4015,6 +4322,7 @@ tracked_companies:
   # -- AI / Developer Tools --
 
   - name: Perplexity
+    tags: {regions: [us], sectors: [ai, tech]}
     careers_url: https://jobs.ashbyhq.com/perplexity
     scan_method: websearch
     scan_query: ‘site:jobs.ashbyhq.com/perplexity "AI" OR "Applied AI" OR "Forward Deployed" OR "Engineer"’
@@ -4022,6 +4330,7 @@ tracked_companies:
     enabled: true
 
   - name: Clay Labs
+    tags: {regions: [us], sectors: [ai, tech]}
     careers_url: https://jobs.ashbyhq.com/claylabs
     scan_method: websearch
     scan_query: 'site:jobs.ashbyhq.com/claylabs "AI" OR "Developer Experience" OR "Growth" OR "Engineer"'
@@ -4029,17 +4338,20 @@ tracked_companies:
     enabled: true
 
   - name: Runway
+    tags: {regions: [us], sectors: [ai, tech]}
     careers_url: https://jobs.ashbyhq.com/runway-ml
     notes: "Generative AI video and creative tooling platform. Moved from Greenhouse to Ashby (runway.com/careers links here); greenhouse.io/runwayml is gone."
     enabled: true
 
   - name: Hightouch
+    tags: {regions: [us], sectors: [ai, tech]}
     careers_url: https://job-boards.greenhouse.io/hightouch
     api: https://boards-api.greenhouse.io/v1/boards/hightouch/jobs
     notes: "Data activation platform with AI agents and solutions engineering roles."
     enabled: false
 
   - name: WorkOS
+    tags: {regions: [us], sectors: [ai, tech]}
     careers_url: https://jobs.ashbyhq.com/workos
     scan_method: websearch
     scan_query: 'site:jobs.ashbyhq.com/workos "Solutions Engineer" OR "Developer Success" OR "Engineer"'
@@ -4047,27 +4359,32 @@ tracked_companies:
     enabled: true
 
   - name: CloudBees
+    tags: {regions: [us], sectors: [ai, tech]}
     careers_url: https://www.cloudbees.com/careers
     api: https://api.ashbyhq.com/posting-api/job-board/cloudbees?includeCompensation=true
     notes: "CI/CD and software delivery platform. Its careers page reads the cloudbees Ashby board; the old Paylocity board is empty."
     enabled: true
 
   - name: Kula
+    tags: {regions: [global], sectors: [ai, tech]}
     careers_url: https://careers.kula.ai/hire
     notes: "Recruiting software. The vendor's own careers site, read through its public RSS feed."
     enabled: false
 
   - name: Manatal
+    tags: {regions: [global], sectors: [tech]}
     careers_url: https://www.careers-page.com/manatal
     notes: "Recruiting software. The vendor's own career page, read through its public Career Page API."
     enabled: false
 
   - name: Qase
+    tags: {regions: [global], sectors: [ai, tech]}
     careers_url: https://wellfound.com/company/qase-1
     notes: "Remote, distributed team. AI-powered test management platform for QA and engineering teams."
     enabled: false
 
   - name: Atlassian
+    tags: {regions: [global], sectors: [tech]}
     careers_url: https://www.atlassian.com/company/careers/all-jobs
     notes: "Sydney HQ. Team collaboration and developer tools: Jira, Confluence, Loom."
     enabled: true
@@ -4075,6 +4392,7 @@ tracked_companies:
   # -- Dev Tools / AI Infra (DevRel, SA, FDE focus) --
 
   - name: Supabase
+    tags: {regions: [us], sectors: [ai, tech]}
     careers_url: https://jobs.ashbyhq.com/supabase
     scan_method: websearch
     scan_query: 'site:jobs.ashbyhq.com/supabase'
@@ -4082,6 +4400,7 @@ tracked_companies:
     enabled: true
 
   - name: Resend
+    tags: {regions: [us], sectors: [ai, tech]}
     careers_url: https://jobs.ashbyhq.com/resend
     scan_method: websearch
     scan_query: 'site:jobs.ashbyhq.com/resend'
@@ -4089,6 +4408,7 @@ tracked_companies:
     enabled: true
 
   - name: Clerk
+    tags: {regions: [us], sectors: [ai, tech]}
     careers_url: https://jobs.ashbyhq.com/clerk
     scan_method: websearch
     scan_query: 'site:jobs.ashbyhq.com/clerk'
@@ -4096,6 +4416,7 @@ tracked_companies:
     enabled: true
 
   - name: Inngest
+    tags: {regions: [us], sectors: [ai, tech]}
     careers_url: https://jobs.ashbyhq.com/inngest
     scan_method: websearch
     scan_query: 'site:jobs.ashbyhq.com/inngest'
@@ -4103,12 +4424,14 @@ tracked_companies:
     enabled: true
 
   - name: PlanetScale
+    tags: {regions: [us], sectors: [ai, tech]}
     careers_url: https://job-boards.greenhouse.io/planetscale
     api: https://boards-api.greenhouse.io/v1/boards/planetscale/jobs
     notes: "Serverless MySQL platform. Customer Engineering, Engineering, Sales."
     enabled: true
 
   - name: Zep AI
+    tags: {regions: [us], sectors: [ai, tech]}
     careers_url: https://www.getzep.com/careers
     scan_method: websearch
     scan_query: '"Zep" "Forward Deployed" OR "Developer Relations" OR "Founding" site:workatastartup.com OR site:getzep.com'
@@ -4116,40 +4439,247 @@ tracked_companies:
     enabled: true
 
   - name: Maxim AI
+    tags: {regions: [in], sectors: [ai, tech]}
     careers_url: https://www.getmaxim.ai/careers
     scan_method: websearch
     scan_query: '"Maxim AI" OR "getmaxim" careers "engineer" OR "product"'
     notes: "AI evaluation and observability platform. Bangalore-based, mostly on-site."
     enabled: true
 
+  # -- Streaming / video infrastructure --
+  # Video delivery, encoding, players and CDN/edge employers on supported ATS.
+
+  - name: Twitch
+    tags: {regions: [global], sectors: [media, tech]}
+    careers_url: https://job-boards.greenhouse.io/twitch
+    notes: "Live video streaming (Amazon). Video infrastructure, SRE and platform roles."
+    enabled: true
+
+  - name: Roku
+    tags: {regions: [global], sectors: [media, tech]}
+    careers_url: https://job-boards.greenhouse.io/roku
+    notes: "Streaming platform and devices. Playback, CDN and cloud platform teams."
+    enabled: true
+
+  - name: Netflix
+    tags: {regions: [global], sectors: [media, tech]}
+    careers_url: https://netflix.eightfold.ai/careers
+    notes: "Streaming. ~460 postings as of 2026-10-11 (10 per page); the provider default of 200 pages reads the whole board."
+    enabled: true
+
+  - name: Disney
+    tags: {regions: [global], sectors: [media, tech]}
+    careers_url: https://www.disneycareers.com/en/search-jobs
+    provider: radancy
+    notes: "Includes Disney Streaming (Disney+, Hulu, ESPN+). Very large board (all countries)."
+    enabled: true
+
+  - name: Warner Bros. Discovery
+    tags: {regions: [global], sectors: [media, tech]}
+    careers_url: https://careers.wbd.com/global/en
+    provider: phenom
+    notes: "Max, Discovery+, CNN. Video engineering and compression roles."
+    enabled: true
+
+  - name: Paramount
+    tags: {regions: [global], sectors: [media]}
+    careers_url: https://careers.paramount.com/
+    provider: successfactors
+    notes: "Paramount+, Pluto TV, CBS; Telefe in Argentina."
+    enabled: true
+
+  - name: DAZN
+    tags: {regions: [global], sectors: [media, tech]}
+    careers_url: https://dazn.pinpointhq.com
+    notes: "Sports streaming. Includes broadcast / master control room roles."
+    enabled: true
+
+  - name: Dolby
+    tags: {regions: [global], sectors: [media, tech]}
+    careers_url: https://dolby.eightfold.ai/careers?domain=dolby.com
+    max_pages: 15
+    notes: "Includes THEO Technologies (video players). Keep the ?domain= parameter: this board answered 422 without it (2026-10-11)."
+    enabled: true
+
+  - name: Harmonic
+    tags: {regions: [global], sectors: [media, tech]}
+    careers_url: https://egmn.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1/jobs
+    notes: "Video delivery and broadcast (VOS, encoders). Not jobs.ashbyhq.com/harmonic, an unrelated company (checked 2026-10-11)."
+    enabled: true
+
+  - name: Ateme
+    tags: {regions: [global], sectors: [media, tech]}
+    careers_url: https://ateme.teamtailor.com
+    notes: "Video compression and delivery (France)."
+    enabled: true
+
+  - name: Kaltura
+    tags: {regions: [global], sectors: [media, tech]}
+    careers_url: https://www.comeet.com/jobs/kaltura/E2.00D
+    notes: "Video platform."
+    enabled: true
+
+  - name: Bitmovin
+    tags: {regions: [global], sectors: [media, tech]}
+    careers_url: https://job-boards.greenhouse.io/bitmovin
+    notes: "Video encoding and player infrastructure (Austria / remote)."
+    enabled: true
+
+  - name: Conviva
+    tags: {regions: [global], sectors: [media, tech]}
+    careers_url: https://job-boards.greenhouse.io/conviva
+    notes: "Streaming analytics and QoE."
+    enabled: true
+
+  - name: JW Player (JWP)
+    tags: {regions: [global], sectors: [media, tech]}
+    careers_url: https://job-boards.greenhouse.io/jwp
+    notes: "Video player and streaming platform."
+    enabled: true
+
+  - name: Mux
+    tags: {regions: [global], sectors: [media, tech]}
+    careers_url: https://jobs.ashbyhq.com/mux
+    notes: "Video API infrastructure."
+    enabled: true
+
+  - name: LiveKit
+    tags: {regions: [global], sectors: [media, tech]}
+    careers_url: https://jobs.ashbyhq.com/livekit
+    notes: "Open-source WebRTC real-time video / audio infrastructure."
+    enabled: true
+
+  - name: Restream
+    tags: {regions: [global], sectors: [media, tech]}
+    careers_url: https://jobs.ashbyhq.com/restream
+    notes: "Multistreaming platform; remote-friendly in Europe."
+    enabled: true
+
+  - name: Wistia
+    tags: {regions: [global], sectors: [media, tech]}
+    careers_url: https://jobs.ashbyhq.com/wistia
+    notes: "Video hosting for businesses."
+    enabled: true
+
+  - name: Cloudinary
+    tags: {regions: [global], sectors: [media, tech]}
+    careers_url: https://jobs.lever.co/cloudinary
+    notes: "Image and video media pipelines."
+    enabled: true
+
+  - name: Vecima
+    tags: {regions: [global], sectors: [media, tech]}
+    careers_url: https://recruiting.ultipro.ca/VEC5000VECI/JobBoard/398abd11-b7b6-4ed8-97a3-1917adaf2676
+    notes: "Video delivery and cable access technology (Canada)."
+    enabled: true
+
+  - name: Fastly
+    tags: {regions: [global], sectors: [media, tech]}
+    careers_url: https://job-boards.greenhouse.io/fastly
+    notes: "Edge cloud / CDN."
+    enabled: true
+
+  - name: Cloudflare
+    tags: {regions: [global], sectors: [media, tech]}
+    careers_url: https://job-boards.greenhouse.io/cloudflare
+    notes: "Edge network, CDN, Stream. Large board (all countries)."
+    enabled: true
+
+  # -- Cloud-native, observability & infrastructure (remote-friendly) --
+
+  - name: Grafana Labs
+    tags: {regions: [global], sectors: [tech], remote: friendly}
+    careers_url: https://job-boards.greenhouse.io/grafanalabs
+    notes: "Observability (Grafana, Loki, Mimir, Tempo). Remote-first."
+    enabled: true
+
+  - name: GitLab
+    tags: {regions: [global], sectors: [tech], remote: friendly}
+    careers_url: https://job-boards.greenhouse.io/gitlab
+    notes: "DevSecOps platform. All-remote."
+    enabled: true
+
+  - name: Canonical
+    tags: {regions: [global], sectors: [tech], remote: friendly}
+    careers_url: https://job-boards.greenhouse.io/canonical
+    notes: "Ubuntu, Kubernetes, OpenStack. Remote-first, hires worldwide."
+    enabled: true
+
+  - name: Datadog
+    tags: {regions: [global], sectors: [tech], remote: friendly}
+    careers_url: https://job-boards.greenhouse.io/datadog
+    notes: "Observability and security platform."
+    enabled: true
+
+  - name: Elastic
+    tags: {regions: [global], sectors: [tech], remote: friendly}
+    careers_url: https://job-boards.greenhouse.io/elastic
+    notes: "Search, observability, security. Distributed company."
+    enabled: true
+
+  - name: Tailscale
+    tags: {regions: [global], sectors: [tech], remote: friendly}
+    careers_url: https://job-boards.greenhouse.io/tailscale
+    notes: "WireGuard-based networking. Remote."
+    enabled: true
+
+  - name: PagerDuty
+    tags: {regions: [global], sectors: [tech], remote: friendly}
+    careers_url: https://job-boards.greenhouse.io/pagerduty
+    notes: "Incident response / on-call platform."
+    enabled: true
+
+  - name: Cockroach Labs
+    tags: {regions: [global], sectors: [tech], remote: friendly}
+    careers_url: https://job-boards.greenhouse.io/cockroachlabs
+    notes: "Distributed SQL database."
+    enabled: true
+
+  - name: Kong
+    tags: {regions: [global], sectors: [tech], remote: friendly}
+    careers_url: https://jobs.ashbyhq.com/kong
+    notes: "API gateway and service connectivity. Includes SRE roles."
+    enabled: true
+
+  - name: Sysdig
+    tags: {regions: [global], sectors: [tech], remote: friendly}
+    careers_url: https://jobs.lever.co/sysdig
+    notes: "Cloud-native security and monitoring (Falco)."
+    enabled: true
   # -- US healthcare technology --
   - name: ROMTech
+    tags: {regions: [us], sectors: [tech]}
     careers_url: https://www.paycomonline.net/v4/ats/web.php/portal/74B8425BF3D1B3ACB19CC1353DC5FA0E/career-page
     notes: "Connected rehabilitation devices. Paycom career page."
     enabled: false
 
   # -- Boards on smaller ATS platforms (public pages; verified 2026-12-09) --
   - name: Alba Restaurant
+    tags: {regions: [uk], sectors: [hospitality]}
     careers_url: https://harri.com/Albacareers
     notes: "London restaurant. Harri hospitality career page."
     enabled: false
 
   - name: Amorino
+    tags: {regions: [us, eu], sectors: [hospitality]}
     careers_url: https://app.higherme.com/careers/amorino
     notes: "Gelato shops, US and Europe. HigherMe career page."
     enabled: false
 
   - name: 30 Hop
+    tags: {regions: [us], sectors: [hospitality]}
     careers_url: https://30hop.hireclick.com
     notes: "Restaurant group, US Midwest. HireClick job board."
     enabled: false
 
   - name: Prime Inc.
+    tags: {regions: [us], sectors: [logistics]}
     careers_url: https://pulse.tenstreet.com/share_app_index.php?company_id=767
     notes: "Trucking carrier, US. Tenstreet Driver Pulse page."
     enabled: false
 
   - name: Jimmy John's
+    tags: {regions: [us], sectors: [hospitality]}
     careers_url: https://www.workstream.us/j/0d53fcf1/jimmy-johns
     notes: "Sandwich shops, US. Workstream career site."
     enabled: false
@@ -4181,6 +4711,7 @@ tracked_companies:
   # ============================================================
 
   - name: Trendyol
+    tags: {regions: [tr], sectors: [tech], remote: friendly}
     careers_url: https://www.trendyol.com/kariyerimiz
     scan_method: websearch
     scan_query: 'site:trendyol.com/kariyerimiz OR "trendyol" "Software Engineer" OR "Backend" OR "Frontend" careers'
@@ -4188,6 +4719,7 @@ tracked_companies:
     enabled: false
 
   - name: Hepsiburada
+    tags: {regions: [tr], sectors: [tech], remote: friendly}
     careers_url: https://www.hepsiburada.com/kariyer
     scan_method: websearch
     scan_query: '"hepsiburada" careers "Software Engineer" OR "Backend" OR "Frontend" OR "Yazılım"'
@@ -4195,6 +4727,7 @@ tracked_companies:
     enabled: false
 
   - name: Getir
+    tags: {regions: [tr], sectors: [tech]}
     careers_url: https://jobs.lever.co/getir
     scan_method: websearch
     scan_query: 'site:jobs.lever.co/getir OR "getir" careers "Software Engineer" OR "Backend" OR "Frontend"'
@@ -4202,6 +4735,7 @@ tracked_companies:
     enabled: false
 
   - name: Insider
+    tags: {regions: [tr], sectors: [tech], remote: friendly}
     careers_url: https://useinsider.com/careers
     scan_method: websearch
     scan_query: '"useinsider" OR "insider" careers "Software Engineer" OR "Backend" OR "Frontend" site:jobs.lever.co OR site:jobs.ashbyhq.com'
@@ -4209,6 +4743,7 @@ tracked_companies:
     enabled: false
 
   - name: Dream Games
+    tags: {regions: [tr], sectors: [tech], remote: friendly}
     careers_url: https://www.dreamgames.com/careers
     scan_method: websearch
     scan_query: '"dreamgames" OR "dream games" careers "Software Engineer" OR "Backend" OR "Frontend"'
@@ -4216,6 +4751,7 @@ tracked_companies:
     enabled: false
 
   - name: Peak Games (Zynga)
+    tags: {regions: [tr], sectors: [tech], remote: friendly}
     careers_url: https://www.peakgames.net/en/career
     scan_method: websearch
     scan_query: '"peak games" careers "Software Engineer" OR "Backend" OR "Frontend"'
@@ -4223,6 +4759,7 @@ tracked_companies:
     enabled: false
 
   - name: Yemeksepeti (Delivery Hero)
+    tags: {regions: [tr], sectors: [tech], remote: friendly}
     careers_url: https://www.yemeksepeti.com/kariyer
     scan_method: websearch
     scan_query: '"yemeksepeti" careers "Software Engineer" OR "Backend" OR "Frontend" OR "Yazılım"'
@@ -4230,6 +4767,7 @@ tracked_companies:
     enabled: false
 
   - name: Sahibinden.com
+    tags: {regions: [tr], sectors: [tech], remote: friendly}
     careers_url: https://www.sahibinden.com/kariyer
     scan_method: websearch
     scan_query: '"sahibinden" careers "Software Engineer" OR "Backend" OR "Frontend" OR "Yazılım Geliştirici"'
@@ -4237,6 +4775,7 @@ tracked_companies:
     enabled: false
 
   - name: Garanti BBVA Technology
+    tags: {regions: [tr], sectors: [tech], remote: friendly}
     careers_url: https://www.garantibbvateknoloji.com.tr/kariyer
     scan_method: websearch
     scan_query: '"garanti bbva teknoloji" OR "garantibbvateknoloji" careers "Software Engineer" OR "Backend" OR "Frontend"'
@@ -4244,6 +4783,7 @@ tracked_companies:
     enabled: false
 
   - name: Akbank Tech
+    tags: {regions: [tr], sectors: [tech], remote: friendly}
     careers_url: https://www.akbank.com/tr-tr/sayfalar/kariyer.aspx
     scan_method: websearch
     scan_query: '"akbank" careers "Software Engineer" OR "Yazılım Mühendisi" OR "Backend" OR "Frontend"'
@@ -4251,6 +4791,7 @@ tracked_companies:
     enabled: false
 
   - name: Turkcell
+    tags: {regions: [tr], sectors: [tech], remote: friendly}
     careers_url: https://kariyer.turkcell.com.tr
     scan_method: websearch
     scan_query: 'site:kariyer.turkcell.com.tr OR "turkcell" careers "Software Engineer" OR "Backend" OR "Frontend"'
@@ -4258,6 +4799,7 @@ tracked_companies:
     enabled: false
 
   - name: Iyzico (PayU)
+    tags: {regions: [tr], sectors: [tech], remote: friendly}
     careers_url: https://iyzico.com/kariyer
     scan_method: websearch
     scan_query: '"iyzico" careers "Software Engineer" OR "Backend" OR "Frontend" OR "Yazılım"'
@@ -4265,6 +4807,7 @@ tracked_companies:
     enabled: false
 
   - name: Papara
+    tags: {regions: [tr], sectors: [tech], remote: friendly}
     careers_url: https://papara.com/kariyer
     scan_method: websearch
     scan_query: '"papara" careers "Software Engineer" OR "Backend" OR "Frontend"'
@@ -4272,6 +4815,7 @@ tracked_companies:
     enabled: false
 
   - name: Craftgate
+    tags: {regions: [tr], sectors: [tech], remote: friendly}
     careers_url: https://craftgate.io/career
     scan_method: websearch
     scan_query: '"craftgate" careers "Software Engineer" OR "Backend" OR "Frontend"'
@@ -4279,11 +4823,20 @@ tracked_companies:
     enabled: false
 
   - name: n11.com (Doğuş)
+    tags: {regions: [tr], sectors: [tech], remote: friendly}
     careers_url: https://www.n11.com/kurumsal/kariyer
     scan_method: websearch
     scan_query: '"n11" careers "Software Engineer" OR "Backend" OR "Frontend" OR "Yazılım"'
     notes: "Istanbul. E-commerce marketplace (Doğuş Group)."
     enabled: false
+
+  # -- Ukraine / CEE IT services --
+
+  - name: SoftServe
+    tags: {regions: [ua, eu], sectors: [consulting, tech]}
+    careers_url: https://career.softserveinc.com/en-us/vacancies
+    enabled: false
+    notes: "Ukraine HQ; also hires in PL, BG, RO, DE, ES, UK, UAE, US, MX, CO, CL. The whole global list is scanned; all countries are returned and the location column shows the country."
 
   # -- Africa (employers on already-supported ATS) --
   #
@@ -4299,21 +4852,127 @@ tracked_companies:
   # serve. Left `enabled: false` like every other example.
 
   - name: Moniepoint
+    tags: {regions: [africa], sectors: [tech]}
     careers_url: https://job-boards.greenhouse.io/moniepoint
     api: https://boards-api.greenhouse.io/v1/boards/moniepoint/jobs
     notes: "Lagos. Fintech (business banking, payments). Verified 2026-08-17: 120 postings, the largest group in Lagos and Remote-Nigeria; also hires Remote in Bangalore, Poland and Spain."
     enabled: false
 
   - name: Jumia
+    tags: {regions: [africa], sectors: [tech]}
     careers_url: https://job-boards.greenhouse.io/jumia
     api: https://boards-api.greenhouse.io/v1/boards/jumia/jobs
     notes: "Pan-African e-commerce. Verified 2026-08-17: 25 postings across Nigeria, Ghana, Uganda, Egypt and Kenya — the widest continental spread of the three."
     enabled: false
 
   - name: Andela
+    tags: {regions: [africa], sectors: [tech]}
     careers_url: https://jobs.ashbyhq.com/andela
     api: https://api.ashbyhq.com/posting-api/job-board/andela
     notes: "African-founded talent marketplace. Verified 2026-08-17: 19 postings, but mostly North America and the UK with a single Kenya role — enable it for the company, not for African coverage."
+    enabled: false
+
+  # -- Latin America tech employers --
+  # Regional tech employers on supported ATS. Several boards are large and
+  # multi-country; every country is kept.
+
+  - name: Mercado Libre
+    tags: {regions: [latam, ar, br], sectors: [commerce, finance, tech]}
+    careers_url: https://mercadolibre.eightfold.ai/careers?domain=mercadolibre.com
+    notes: "Largest LatAm e-commerce/fintech (AR, BR, MX, CO, CL, UY). ~810 postings as of 2026-10-11 (10 per page; the default 200-page cap reads them all). Keep ?domain=: the board answered 422 without it."
+    enabled: true
+
+  - name: Nubank
+    tags: {regions: [latam, br], sectors: [tech]}
+    careers_url: https://jobs.ashbyhq.com/nubank
+    notes: "Digital bank (BR, MX, CO). Its Greenhouse board existed but was empty on 2026-10-11."
+    enabled: true
+
+  - name: dLocal
+    tags: {regions: [latam, ar], sectors: [finance, tech]}
+    careers_url: https://jobs.lever.co/dlocal
+    notes: "Cross-border payments (UY/AR). Remote within LatAm."
+    enabled: true
+
+  - name: Claro Argentina (AMX)
+    tags: {regions: [latam, ar, uy], sectors: [telecom]}
+    careers_url: https://claroempleos-aup.com/
+    provider: successfactors
+    api: https://claroempleos-aup.com
+    notes: "Telecom (Claro, AMX Argentina; also lists Paraguay and Uruguay). Official careers site linked from claro.com.ar, a SuccessFactors RMK board: 67 postings on 2026-10-12, read through the successfactors provider with robots.txt allowing the list (it disallows /services/, which this board does not use). The IT category is small."
+    enabled: true
+
+  - name: Despegar
+    tags: {regions: [latam, ar], sectors: [commerce, tech]}
+    careers_url: https://jobs.lever.co/despegar
+    notes: "Online travel (AR HQ)."
+    enabled: true
+
+  - name: Kavak
+    tags: {regions: [latam], sectors: [tech]}
+    careers_url: https://jobs.lever.co/kavak
+    notes: "Used-car platform (MX). Tech roles; operations roles live on its Workday board."
+    enabled: true
+
+  - name: Rappi
+    tags: {regions: [latam, ar, br], sectors: [commerce, tech]}
+    careers_url: https://rappi.wd12.myworkdayjobs.com/Rappi_jobs
+    notes: "Delivery super-app (CO, MX, AR, BR…). Use the wd12 tenant; the older wd3 one answered 500/422 on 2026-10-11."
+    enabled: true
+
+  - name: Stone
+    tags: {regions: [latam, br], sectors: [finance, tech]}
+    careers_url: https://job-boards.greenhouse.io/stone
+    notes: "Brazilian fintech / payments. Mostly Brazil, many sales roles."
+    enabled: true
+
+  - name: QuintoAndar
+    tags: {regions: [latam, br], sectors: [commerce, tech]}
+    careers_url: https://job-boards.greenhouse.io/quintoandar
+    notes: "Brazilian real-estate platform (rent/buy). Greenhouse board answered on 2026-11-06 with 94 postings, 16 of them engineering/dev titles."
+    enabled: true
+
+  - name: VTEX
+    tags: {regions: [latam, br], sectors: [commerce, tech]}
+    careers_url: https://job-boards.greenhouse.io/vtex
+    notes: "Brazilian e-commerce platform vendor. Greenhouse board answered on 2026-11-06 with 33 postings, 11 of them engineering titles."
+    enabled: true
+
+  - name: Wizeline
+    tags: {regions: [latam], sectors: [consulting, tech]}
+    careers_url: https://job-boards.greenhouse.io/wizeline
+    notes: "Engineering services (MX, CO, remote LatAm)."
+    enabled: true
+
+  - name: Endava
+    tags: {regions: [latam, ar], sectors: [consulting, tech]}
+    careers_url: https://jobs.smartrecruiters.com/Endava
+    notes: "IT services; LatAm delivery centres incl. Argentina."
+    enabled: true
+
+  - name: EPAM Systems
+    tags: {regions: [latam, ar], sectors: [consulting, tech], remote: latam}
+    careers_url: https://careers.epam.com/en/jobs
+    provider: epam   # not auto-detected (a branded domain)
+    notes: "IT services group. About 700 open postings, most of them remote or hybrid and open to several countries at once (Argentina, other LatAm and Europe), often one posting per client project. Read from careers.epam.com's own search API; the location column lists the countries plus Remote/Hybrid. Measured 2026-11-08."
+    enabled: false
+
+  - name: Delivery Hero (PedidosYa)
+    tags: {regions: [latam, ar], sectors: [commerce, tech]}
+    careers_url: https://jobs.smartrecruiters.com/DeliveryHero
+    notes: "Includes PedidosYa (UY/AR); empleos.pedidosya.com is a front end over this board. ~950 postings as of 2026-10-11, all countries; the provider reads up to 50 pages of 100."
+    enabled: true
+
+  - name: Okta
+    tags: {regions: [latam, ar], sectors: [tech]}
+    careers_url: https://job-boards.greenhouse.io/okta
+    notes: "Identity (Auth0 started in Argentina). Large board."
+    enabled: true
+
+  - name: Accenture
+    tags: {regions: [latam], sectors: [tech]}
+    careers_url: https://accenture.wd103.myworkdayjobs.com/AccentureCareers
+    notes: "Global consultancy, very large board (thousands of postings, all countries, 2026-10-11). Disabled by default for its size."
     enabled: false
 
   # -- Latin America (employers on already-supported ATS) --
@@ -4326,78 +4985,115 @@ tracked_companies:
   # candidate in Colombia doesn't enable a board that only posts in Brazil.
   # Left `enabled: false` like every other example.
 
-  - name: Nubank
-    careers_url: https://jobs.ashbyhq.com/nubank
-    notes: "Brazil / Mexico / Colombia. Digital bank."
-    enabled: false
-
   - name: Clara
+    tags: {regions: [latam, br, mx, co], sectors: [tech]}
     careers_url: https://job-boards.greenhouse.io/clara
     notes: "Brazil / Mexico / Colombia. Corporate cards and spend management."
     enabled: false
 
-  - name: dLocal
-    careers_url: https://jobs.lever.co/dlocal
-    notes: "Uruguay / Brazil / Argentina. Cross-border payments."
-    enabled: false
-
   - name: EBANX
+    tags: {regions: [latam, ar, br], sectors: [tech]}
     careers_url: https://job-boards.greenhouse.io/ebanx
     notes: "Brazil, some Argentina and UK. Payments."
     enabled: false
 
   - name: Yuno
+    tags: {regions: [latam, ar, br, mx, co, cl], sectors: [tech]}
     careers_url: https://jobs.lever.co/yuno
     notes: "Remote LatAm (Colombia, Mexico, Brazil, Argentina, Chile) + UK. Payments orchestration."
     enabled: false
 
   - name: Addi
+    tags: {regions: [latam, co], sectors: [tech]}
     careers_url: https://jobs.ashbyhq.com/addi
     notes: "Colombia. Buy-now-pay-later."
     enabled: false
 
   - name: Platzi
+    tags: {regions: [latam, mx, co], sectors: [tech]}
     careers_url: https://apply.workable.com/platzi
     notes: "Mexico / Colombia. Online tech education."
     enabled: false
 
   - name: Deuna
+    tags: {regions: [latam, mx, co], sectors: [tech]}
     careers_url: https://jobs.lever.co/deuna
     notes: "Mexico / US / Colombia, mostly remote. Payments."
     enabled: false
 
   - name: Cobre
+    tags: {regions: [latam, mx, co], sectors: [tech]}
     careers_url: https://job-boards.greenhouse.io/cobre
     notes: "Colombia / Mexico. B2B payments."
     enabled: false
 
   - name: Simetrik
+    tags: {regions: [latam], sectors: [tech]}
     careers_url: https://jobs.ashbyhq.com/simetrik
     notes: "Remote LatAm + US. Financial reconciliation."
     enabled: false
 
+  - name: Ualá
+    tags: {regions: [latam, ar, mx], sectors: [finance, tech]}
+    careers_url: https://uala.careers.hibob.com
+    notes: "Argentina / Mexico, hybrid. Fintech and neobank. HiBob career site (hibob provider); 18 postings measured 2026-10-20, 13 in Argentina and 5 in Mexico."
+    enabled: false
+
+  - name: Globant
+    tags: {regions: [latam, ar], sectors: [consulting, tech]}
+    careers_url: https://career-legacy.globant.com
+    provider: successfactors
+    api: https://career-legacy.globant.com
+    notes: "Argentine IT services group. The legacy jobs2web board lists about 100 postings, including Buenos Aires and Argentina-remote DevOps and cloud roles. The newer career.globant.com is a Next.js app the scanner cannot read, so coverage is partial. Measured 2026-11-05."
+    enabled: false
+
+  - name: Santander Tecnologia
+    tags: {regions: [latam, br, mx], sectors: [finance, tech]}
+    careers_url: https://santander.wd3.myworkdayjobs.com/SantanderCareers
+    notes: "Santander Group technology arm, one global Workday board of about 1000 postings (Spain, UK, Brazil, Mexico, Germany); the global title_filter does the narrowing. Measured 2026-11-05."
+    enabled: false
+
+  - name: Banco Galicia
+    tags: {regions: [latam, ar], sectors: [finance]}
+    careers_url: https://empleos.galicia.com.ar/bancogalicia
+    provider: successfactors
+    api: https://empleos.galicia.com.ar
+    notes: "Largest private bank in Argentina. SuccessFactors RMK board, 12 postings measured 2026-11-05."
+    enabled: false
+
+  - name: Making Sense
+    tags: {regions: [latam, ar], sectors: [consulting, tech]}
+    careers_url: https://makingsense.hiringroom.com/portal/jobs
+    notes: "Argentine software firm on a HiringRoom portal (the /portal/jobs layout, JSON-LD). 1 posting measured 2026-11-05."
+    enabled: false
+
   - name: La Haus
+    tags: {regions: [latam, co], sectors: [tech]}
     careers_url: https://jobs.lever.co/lahaus
     notes: "Colombia (Bogotá / Medellín). Proptech. Verified 2026-11-07: small board, 2 postings."
     enabled: false
 
   - name: Sofka
+    tags: {regions: [latam, co], sectors: [tech, consulting]}
     careers_url: https://oportunidades.sofka.com.co
     provider: teamtailor
     notes: "Colombia / Panama / Honduras. Software services and QA. Branded Teamtailor domain. Verified 2026-11-07: 37 postings."
     enabled: false
 
   - name: Habi
+    tags: {regions: [latam, co], sectors: [tech]}
     careers_url: https://www.magneto365.com/co/empresas/habi/empleos
     notes: "Colombia (Bogotá / Cali). Proptech. Company page on Magneto365, mostly commercial roles. Verified 2026-11-07: 10 postings."
     enabled: false
 
   - name: Davivienda
+    tags: {regions: [latam, co], sectors: [finance]}
     careers_url: https://www.magneto365.com/co/empresas/davivienda/empleos
     notes: "Colombia, several cities. Bank. Company page on Magneto365. Verified 2026-11-07: 20 postings."
     enabled: false
 
   - name: Bancolombia
+    tags: {regions: [latam, co], sectors: [finance]}
     careers_url: https://empleo.grupobancolombia.com/bancolombia
     provider: successfactors
     notes: "Colombia. Bank. Branded SuccessFactors board; /bancolombia scopes it to the bank within the Grupo Bancolombia tenant. Verified 2026-11-07: 42 postings."
@@ -4411,63 +5107,461 @@ tracked_companies:
   # says where it actually hires. Left `enabled: false`.
 
   - name: Huntress
+    tags: {regions: [global], sectors: [security, tech]}
     careers_url: https://job-boards.greenhouse.io/huntress
     notes: "US / UK. Managed EDR and SOC for SMBs."
     enabled: false
 
   - name: Sophos
+    tags: {regions: [global], sectors: [security, tech]}
     careers_url: https://jobs.lever.co/sophos
     notes: "Remote; UK / US, some Brazil. Endpoint and MDR vendor."
     enabled: false
 
   - name: Wiz
+    tags: {regions: [global], sectors: [security, tech]}
     careers_url: https://job-boards.greenhouse.io/wizinc
     notes: "US / UK / Brazil / Mexico. Cloud security."
     enabled: false
 
   - name: Abnormal Security
+    tags: {regions: [global], sectors: [security, tech]}
     careers_url: https://job-boards.greenhouse.io/abnormalsecurity
     notes: "US / UK. Email security."
     enabled: false
 
   - name: 1Password
+    tags: {regions: [global], sectors: [security, tech]}
     careers_url: https://jobs.ashbyhq.com/1password
     notes: "Remote US / UK. Identity and password management."
     enabled: false
 
   - name: Chainguard
+    tags: {regions: [global], sectors: [security, tech]}
     careers_url: https://job-boards.greenhouse.io/chainguard
     notes: "Remote US / UK. Software supply-chain security."
     enabled: false
 
   - name: Semgrep
+    tags: {regions: [global], sectors: [security, tech]}
     careers_url: https://jobs.ashbyhq.com/semgrep
     notes: "Remote US. Static analysis / AppSec."
     enabled: false
 
   - name: Bishop Fox
+    tags: {regions: [global], sectors: [security, tech]}
     careers_url: https://job-boards.greenhouse.io/bishopfox
     notes: "Remote US + Mexico. Offensive security consultancy."
     enabled: false
 
   - name: Praetorian
+    tags: {regions: [global], sectors: [security, tech]}
     careers_url: https://job-boards.greenhouse.io/praetorian
     notes: "Remote US. Offensive security consultancy."
     enabled: false
 
   - name: Coalfire
+    tags: {regions: [global], sectors: [security, tech]}
     careers_url: https://jobs.lever.co/coalfire
     notes: "Remote US. Pentest and compliance (FedRAMP, PCI)."
     enabled: false
 
   - name: Bugcrowd
+    tags: {regions: [global], sectors: [security, tech]}
     careers_url: https://job-boards.greenhouse.io/bugcrowd
     notes: "Remote US / UK / Brazil. Bug bounty platform."
     enabled: false
 
   - name: HackerOne
+    tags: {regions: [global], sectors: [security, tech]}
     careers_url: https://jobs.ashbyhq.com/hackerone
     notes: "Remote US. Bug bounty platform."
+    enabled: false
+
+  # -- Hiring remotely from Latin America (nearshore firms, staffing, remote-first) --
+  # Employers whose own ATS board had at least one infra / DevOps / SRE /
+  # platform role open to Argentina or LatAm-based candidates on 2026-11-01,
+  # found through Remote Rocketship's employer links and an ATS sweep. Many are
+  # nearshore or staff-augmentation firms (the end client is often undisclosed),
+  # and most boards mix countries: read each JD's residence requirement.
+  # Left `enabled: false`; enable the ones whose
+  # countries match yours.
+
+  - name: "CodeRoad"
+    tags: {regions: [latam], sectors: [consulting, tech], remote: latam}
+    careers_url: https://job-boards.greenhouse.io/coderoad
+    notes: "Nearshore firm for US clients; LatAm remote DevOps as USA contractor, USD pay. Verified 2026-11-01."
+    enabled: false
+
+  - name: "Caylent"
+    tags: {regions: [latam, ar], sectors: [tech], remote: latam}
+    careers_url: https://job-boards.greenhouse.io/caylent
+    notes: "AWS Premier partner, fully remote; hires platform engineers in Argentina directly, USD. Verified 2026-11-01."
+    enabled: false
+
+  - name: "Chainlink Labs"
+    tags: {regions: [latam, ar], sectors: [tech], remote: latam}
+    careers_url: https://jobs.ashbyhq.com/chainlink-labs
+    notes: "Crypto oracle infra; SRE roles list Argentina as an approved hiring jurisdiction. Verified 2026-11-01. Ashby posting-API answers 404 for this slug (postings themselves are live), so disabled; check the board by hand. The employer registry lists the board address only."
+    enabled: false
+
+  - name: "Time Doctor"
+    tags: {regions: [latam], sectors: [tech], remote: latam}
+    careers_url: https://timedoctor.recruitee.com
+    notes: "Remote-first SaaS; DevOps open to LatAm with US Eastern overlap. Verified 2026-11-01."
+    enabled: false
+
+  - name: "Helpware"
+    tags: {regions: [latam, ar], sectors: [tech], remote: latam}
+    careers_url: https://helpware-inc.breezy.hr
+    notes: "BPO/tech services; platform/DevOps remote within MX/BR/AR. Verified 2026-11-01."
+    enabled: false
+
+  - name: "Jobsity"
+    tags: {regions: [latam, ar], sectors: [consulting, tech], remote: latam}
+    careers_url: https://cc-jobs-jobsity.na.teamtailor.com
+    provider: teamtailor
+    notes: "Nearshore staffing; SRE/AWS roles open to Argentina. Verified 2026-11-01."
+    enabled: false
+
+  - name: "Devlane"
+    tags: {regions: [latam], sectors: [consulting, tech], remote: latam}
+    careers_url: https://careers.devlane.com
+    provider: teamtailor
+    notes: "LatAm staff augmentation (Teamtailor on a branded domain); remote LatAm DevOps, USD. Verified 2026-11-01."
+    enabled: false
+
+  - name: "Prometeo Talent"
+    tags: {regions: [latam], sectors: [tech], remote: latam}
+    careers_url: https://jobs.prometeotalent.com
+    provider: teamtailor
+    notes: "Recruiting agency (Teamtailor on a branded domain); 'anywhere in LatAm' DevOps roles; end client usually undisclosed. Verified 2026-11-01."
+    enabled: false
+
+  - name: "NetBox Labs"
+    tags: {regions: [latam], sectors: [tech], remote: latam}
+    careers_url: https://jobs.ashbyhq.com/netboxlabs
+    notes: "Network automation / observability; DevOps roles list LATAM remote. Verified 2026-11-01."
+    enabled: false
+
+  - name: "Azumo"
+    tags: {regions: [latam], sectors: [consulting, tech], remote: latam}
+    careers_url: https://apply.workable.com/azumo
+    notes: "Nearshore AI/software firm, remote anywhere in LatAm, USD. Verified 2026-11-01."
+    enabled: false
+
+  - name: "Hire Hangar"
+    tags: {regions: [latam, ar], sectors: [tech], remote: latam}
+    careers_url: https://jobs.ashbyhq.com/hirehangar
+    notes: "Staffing firm; contract LLM-infra roles listing Argentina among many countries. Verified 2026-11-01."
+    enabled: false
+
+  - name: "Atmosera"
+    tags: {regions: [latam], sectors: [tech], remote: latam}
+    careers_url: https://jobs.lever.co/atmosera
+    notes: "Azure/cloud MSP; cloud infra roles 'Remote - LATAM - ARG'. Verified 2026-11-01."
+    enabled: false
+
+  - name: "Truelogic"
+    tags: {regions: [latam], sectors: [consulting, tech], remote: latam}
+    careers_url: https://jobs.ashbyhq.com/truelogic
+    notes: "Nearshore software firm; LatAm remote DevOps/DevSecOps, USD. Verified 2026-11-01."
+    enabled: false
+
+  - name: "Kraken"
+    tags: {regions: [latam, ar], sectors: [tech], remote: latam}
+    careers_url: https://jobs.ashbyhq.com/kraken.com
+    notes: "Crypto exchange; some SRE roles list Argentina among LatAm locations. Verified 2026-11-01."
+    enabled: false
+
+  - name: "Sezzle"
+    tags: {regions: [latam, ar], sectors: [tech], remote: latam}
+    careers_url: https://job-boards.greenhouse.io/sezzle
+    notes: "Fintech; security platform / infra roles in Argentina and LatAm with published USD monthly bands. Verified 2026-11-01."
+    enabled: false
+
+  - name: "Silver.dev"
+    tags: {regions: [latam, ar], sectors: [tech], remote: latam}
+    careers_url: https://jobs.ashbyhq.com/silver
+    notes: "Argentine agency placing senior AR talent at US companies; mostly backend/AI, occasional infra. Verified 2026-11-01."
+    enabled: false
+
+  - name: "Anyone AI"
+    tags: {regions: [latam], sectors: [tech], remote: latam}
+    careers_url: https://jobs.ashbyhq.com/anyone-ai
+    notes: "AI human-data company; platform roles remote LatAm/US. Verified 2026-11-01."
+    enabled: false
+
+  - name: "Dev.Pro"
+    tags: {regions: [latam], sectors: [tech], remote: latam}
+    careers_url: https://apply.workable.com/devpro
+    notes: "US outsourcing firm hiring LatAm contractors; DevOps roles. Verified 2026-11-01."
+    enabled: false
+
+  - name: "Glacier"
+    tags: {regions: [latam], sectors: [tech], remote: latam}
+    careers_url: https://jobs.ashbyhq.com/glacier
+    notes: "Robotics/recycling; remote LatAm fleet-support systems roles at USD 3-4.5K/mo (shift coverage). Verified 2026-11-01."
+    enabled: false
+
+  - name: "Inca Digital"
+    tags: {regions: [latam, ar], sectors: [tech], remote: latam}
+    careers_url: https://job-boards.greenhouse.io/incadigitalinc
+    notes: "Data/intelligence firm; fully remote global roles incl. Argentina. Verified 2026-11-01."
+    enabled: false
+
+  - name: "Intuition Machines (hCaptcha)"
+    tags: {regions: [latam], sectors: [tech], remote: latam}
+    careers_url: https://apply.workable.com/imachines
+    notes: "hCaptcha maker; Wellfound lists SRE as Remote (Everywhere), contract. Verified 2026-11-01."
+    enabled: false
+
+  - name: "Alpaca"
+    tags: {regions: [latam], sectors: [tech], remote: latam}
+    careers_url: https://job-boards.greenhouse.io/alpaca
+    notes: "Brokerage API fintech; SRE 'Remote - Global' and Americas variants. Verified 2026-11-01."
+    enabled: false
+
+  - name: "G2i"
+    tags: {regions: [latam, ar], sectors: [tech], remote: latam}
+    careers_url: https://jobs.ashbyhq.com/g2i
+    notes: "Talent network; per-country AI-training SWE contracts (Argentina and LATAM variants, USD 100-200/h, 10-20 h/week) plus DevOps contracts. Verified 2026-11-01."
+    enabled: false
+
+  - name: "Gamebreaking Studios"
+    tags: {regions: [latam, ar], sectors: [tech], remote: latam}
+    careers_url: https://gamebreaking-studios-inc.breezy.hr
+    notes: "Game studio hiring backend engineers remote within LatAm (Argentina not always listed). Verified 2026-11-01."
+    enabled: false
+
+  - name: "Nitrado"
+    tags: {regions: [latam], sectors: [tech], remote: latam}
+    careers_url: https://nitrado.jobs.personio.de
+    notes: "Game-server hosting (GameFabric); SRE 'remote, hybrid or office' with 'Work from Abroad'; German contract; eligibility outside the EU is not stated. Verified 2026-11-01."
+    enabled: false
+
+  - name: "Tether"
+    tags: {regions: [latam, ar], sectors: [tech], remote: latam}
+    careers_url: https://tether.recruitee.com
+    notes: "Had infra / DevOps openings open to LatAm on 2026-11-01."
+    enabled: false
+
+  - name: "Nexus"
+    tags: {regions: [latam], sectors: [tech], remote: latam}
+    careers_url: https://jobs.ashbyhq.com/nexus.xyz
+    notes: "Had infra / DevOps openings open to LatAm on 2026-11-01."
+    enabled: false
+
+  - name: "Zencore"
+    tags: {regions: [latam], sectors: [tech], remote: latam}
+    careers_url: https://jobs.lever.co/zencore
+    notes: "Had infra / DevOps openings open to LatAm on 2026-11-01."
+    enabled: false
+
+  - name: "Airtm"
+    tags: {regions: [latam], sectors: [tech], remote: latam}
+    careers_url: https://jobs.lever.co/airtm
+    notes: "Had infra / DevOps openings open to LatAm on 2026-11-01."
+    enabled: false
+
+  - name: "Outpost"
+    tags: {regions: [latam], sectors: [tech], remote: latam}
+    careers_url: https://jobs.ashbyhq.com/outpost
+    notes: "Had infra / DevOps openings open to LatAm on 2026-11-01."
+    enabled: false
+
+  - name: "HomeVision"
+    tags: {regions: [latam, ar], sectors: [tech], remote: latam}
+    careers_url: https://jobs.ashbyhq.com/homevision
+    notes: "Had infra / DevOps openings open to LatAm on 2026-11-01."
+    enabled: false
+
+  - name: "Swamp Club"
+    tags: {regions: [latam], sectors: [tech], remote: latam}
+    careers_url: https://jobs.ashbyhq.com/swamp-club
+    notes: "Had infra / DevOps openings open to LatAm on 2026-11-01."
+    enabled: false
+
+  - name: "Anagram"
+    tags: {regions: [latam], sectors: [tech], remote: latam}
+    careers_url: https://jobs.ashbyhq.com/anagram
+    notes: "Had infra / DevOps openings open to LatAm on 2026-11-01."
+    enabled: false
+
+  - name: "Featherless AI"
+    tags: {regions: [latam], sectors: [tech], remote: latam}
+    careers_url: https://jobs.ashbyhq.com/featherlessai
+    notes: "Had infra / DevOps openings open to LatAm on 2026-11-01."
+    enabled: false
+
+  - name: "Admios"
+    tags: {regions: [latam], sectors: [tech], remote: latam}
+    careers_url: https://job-boards.greenhouse.io/admios
+    notes: "Had infra / DevOps openings open to LatAm on 2026-11-01."
+    enabled: false
+
+  - name: "Factored"
+    tags: {regions: [latam], sectors: [tech], remote: latam}
+    careers_url: https://job-boards.greenhouse.io/factored
+    notes: "Had infra / DevOps openings open to LatAm on 2026-11-01."
+    enabled: false
+
+  - name: "Institute of Free Technology"
+    tags: {regions: [latam], sectors: [tech], remote: latam}
+    careers_url: https://job-boards.greenhouse.io/iftother
+    notes: "Had infra / DevOps openings open to LatAm on 2026-11-01."
+    enabled: false
+
+  - name: "Zipdev"
+    tags: {regions: [latam], sectors: [tech], remote: latam}
+    careers_url: https://apply.workable.com/zipdev
+    notes: "Had infra / DevOps openings open to LatAm on 2026-11-01."
+    enabled: false
+
+  - name: "Somnio Software"
+    tags: {regions: [latam], sectors: [tech], remote: latam}
+    careers_url: https://somniosoftware.recruitee.com
+    notes: "Had infra / DevOps openings open to LatAm on 2026-11-01."
+    enabled: false
+
+  - name: "Chainstack"
+    tags: {regions: [latam], sectors: [tech], remote: latam}
+    careers_url: https://chainstack.bamboohr.com
+    notes: "Had infra / DevOps openings open to LatAm on 2026-11-01."
+    enabled: false
+
+  - name: "AgilityFeat"
+    tags: {regions: [latam], sectors: [tech], remote: latam}
+    careers_url: https://agilityfeat.bamboohr.com
+    notes: "Had infra / DevOps openings open to LatAm on 2026-11-01."
+    enabled: false
+
+  - name: "Avahi"
+    tags: {regions: [latam, ar, br, mx], sectors: [tech], remote: latam}
+    careers_url: https://avahi.bamboohr.com
+    notes: "Had infra / DevOps openings open to LatAm on 2026-11-01."
+    enabled: false
+
+  - name: "Domus Global"
+    tags: {regions: [latam, ar], sectors: [tech], remote: latam}
+    careers_url: https://domusglobal.bamboohr.com
+    notes: "Had infra / DevOps openings open to LatAm on 2026-11-01."
+    enabled: false
+
+  - name: "In All Media"
+    tags: {regions: [latam, ar, br, co], sectors: [tech], remote: latam}
+    careers_url: https://inallmedia-llc.breezy.hr
+    notes: "Had infra / DevOps openings open to LatAm on 2026-11-01."
+    enabled: false
+
+  - name: "Cashea"
+    tags: {regions: [latam], sectors: [tech], remote: latam}
+    careers_url: https://cashea.na.teamtailor.com
+    provider: teamtailor
+    notes: "Had infra / DevOps openings open to LatAm on 2026-11-01."
+    enabled: false
+
+  - name: "Marvik"
+    tags: {regions: [latam, ar, mx, co, uy, pe], sectors: [tech], remote: latam}
+    careers_url: https://marvik.na.teamtailor.com
+    provider: teamtailor
+    notes: "Had infra / DevOps openings open to LatAm on 2026-11-01."
+    enabled: false
+
+  - name: "Flux IT"
+    tags: {regions: [latam, ar], sectors: [tech], remote: latam}
+    careers_url: https://fluxit.breezy.hr
+    notes: "Had infra / DevOps openings open to LatAm on 2026-11-01."
+    enabled: false
+
+  - name: "Redbee"
+    tags: {regions: [latam, ar], sectors: [tech], remote: latam}
+    careers_url: https://jobs.lever.co/redbee
+    notes: "Had infra / DevOps openings open to LatAm on 2026-11-01."
+    enabled: false
+
+  - name: "Mutt Data"
+    tags: {regions: [latam, ar], sectors: [tech], remote: latam}
+    careers_url: https://jobs.lever.co/muttdata
+    notes: "Had infra / DevOps openings open to LatAm on 2026-11-01."
+    enabled: false
+
+  - name: "Blue Coding"
+    tags: {regions: [latam], sectors: [tech], remote: latam}
+    careers_url: https://jobs.lever.co/bluecoding
+    notes: "Had infra / DevOps openings open to LatAm on 2026-11-01."
+    enabled: false
+
+  - name: "Particle41"
+    tags: {regions: [latam, ar], sectors: [tech], remote: latam}
+    careers_url: https://job-boards.greenhouse.io/particle41llc
+    notes: "Had infra / DevOps openings open to LatAm on 2026-11-01."
+    enabled: false
+
+  - name: "Coderio"
+    tags: {regions: [latam, co], sectors: [tech], remote: latam}
+    careers_url: https://jobs.lever.co/coderio
+    notes: "Had infra / DevOps openings open to LatAm on 2026-11-01."
+    enabled: false
+
+  - name: "Pavago"
+    tags: {regions: [latam], sectors: [tech], remote: latam}
+    careers_url: https://apply.workable.com/pavago
+    notes: "Had infra / DevOps openings open to LatAm on 2026-11-01."
+    enabled: false
+
+  - name: "ResilientCo"
+    tags: {regions: [latam, ar], sectors: [tech], remote: latam}
+    careers_url: https://jobs.lever.co/resilientco
+    notes: "Had infra / DevOps openings open to LatAm on 2026-11-01."
+    enabled: false
+
+  - name: "Luxury Presence"
+    tags: {regions: [latam], sectors: [tech], remote: latam}
+    careers_url: https://jobs.lever.co/luxurypresence
+    notes: "Had infra / DevOps openings open to LatAm on 2026-11-01."
+    enabled: false
+
+  - name: "Private Identity"
+    tags: {regions: [latam], sectors: [tech], remote: latam}
+    careers_url: https://job-boards.greenhouse.io/privateidentity
+    notes: "Had infra / DevOps openings open to LatAm on 2026-11-01."
+    enabled: false
+
+  - name: "ClickHouse"
+    tags: {regions: [latam], sectors: [tech], remote: latam}
+    careers_url: https://jobs.ashbyhq.com/clickhouse
+    notes: "Had infra / DevOps openings open to LatAm on 2026-11-01."
+    enabled: false
+
+  - name: "Railway"
+    tags: {regions: [latam], sectors: [tech], remote: latam}
+    careers_url: https://jobs.ashbyhq.com/railway
+    notes: "Had infra / DevOps openings open to LatAm on 2026-11-01."
+    enabled: false
+
+  - name: "fal"
+    tags: {regions: [latam], sectors: [tech], remote: latam}
+    careers_url: https://jobs.ashbyhq.com/fal-ai
+    notes: "Had infra / DevOps openings open to LatAm on 2026-11-01."
+    enabled: false
+
+  - name: "Metabase"
+    tags: {regions: [latam], sectors: [tech], remote: latam}
+    careers_url: https://jobs.lever.co/metabase
+    notes: "Had infra / DevOps openings open to LatAm on 2026-11-01."
+    enabled: false
+
+  - name: "Consensys"
+    tags: {regions: [latam], sectors: [tech], remote: latam}
+    careers_url: https://job-boards.greenhouse.io/consensys
+    notes: "Had infra / DevOps openings open to LatAm on 2026-11-01."
+    enabled: false
+
+  - name: "IT Tech Hub"
+    tags: {regions: [latam], sectors: [tech], remote: latam}
+    careers_url: https://jobs.deel.com/5526b9c1-6ac4-4139-97c2-b772af588854
+    notes: "Staffing firm on Deel (deel provider; the board slug is a UUID). Had infra / DevOps openings open to LatAm on 2026-11-01."
     enabled: false
 
   # -- US K-12 school districts & community colleges (single-employer boards) --
@@ -4475,21 +5569,25 @@ tracked_companies:
   # Disabled: these are one region's boards — copy the pattern for your own
   # district or college. Verified 2026-09-21 (postings when checked).
   - name: Clark College (Faculty)
+    tags: {regions: [us], sectors: [education, public]}
     careers_url: https://www.schooljobs.com/careers/clarkcollege/facultypositions
     notes: "NEOGOV, scoped to the faculty careers page. 28 postings when checked."
     enabled: false
 
   - name: Vancouver Public Schools
+    tags: {regions: [us], sectors: [education, public]}
     careers_url: https://vansd.schoolspring.com/
     notes: "SchoolSpring. 65 postings when checked."
     enabled: false
 
   - name: Ridgefield School District
+    tags: {regions: [us], sectors: [education, public]}
     careers_url: https://jobs.redroverk12.com/org/1651
     notes: "Red Rover K12. 4 public postings (5 more are internal-only) when checked."
     enabled: false
 
   - name: Camas School District
+    tags: {regions: [us], sectors: [education, public]}
     careers_url: https://www.applitrack.com/camas/onlineapp/default.aspx?all=1
     default_location: "Camas, WA"
     notes: "Frontline AppliTrack. 25 postings when checked."
@@ -4501,27 +5599,32 @@ tracked_companies:
   # University titles follow the employer's rank names ("IT Officer",
   # "Assistant IT Director"), so widen title_filter before expecting matches.
   - name: The University of Hong Kong
+    tags: {regions: [global], sectors: [education, public]}
     careers_url: https://careers.pageuppeople.com/932/cw/en/listing/
     notes: "PageUp. All staff categories on one board (academic, research, administrative, IT). 363 postings when checked."
     enabled: false
 
   - name: Bank of China (Hong Kong)
+    tags: {regions: [global], sectors: [finance]}
     careers_url: https://careers.pageuppeople.com/798/cw/en/listing/
     notes: "PageUp. 258 postings when checked."
     enabled: false
 
   - name: Oklahoma State University
+    tags: {regions: [global], sectors: [education, public]}
     careers_url: https://careers.pageuppeople.com/1216/cw/en-us/listing/
     notes: "PageUp. US tenants use the en-us locale segment. 367 postings when checked."
     enabled: false
 
   - name: Freshworks
+    tags: {regions: [global], sectors: [tech]}
     careers_url: https://careers.smartrecruiters.com/freshworks
     notes: "SmartRecruiters. 123 postings when checked."
     enabled: true
 
   # -- Middle East & Pakistan --
   - name: Careem
+    tags: {regions: [global], sectors: [tech]}
     careers_url: https://jobs.careem.com/
     api: https://boards-api.greenhouse.io/v1/boards/careem/jobs
     notes: "Greenhouse. Technology and operations roles in Pakistan and the Middle East."
@@ -4529,31 +5632,37 @@ tracked_companies:
 
   # -- Career-site ATS added with the providers above (public boards, one request each) --
   - name: Bulten Hallstahammar
+    tags: {regions: [eu, nordics], sectors: [manufacturing]}
     careers_url: https://bulten-career.talent-soft.com/
     notes: "Talentsoft. RSS offer feed, about 20 offers when checked."
     enabled: false
 
   - name: Mercator Ocean International
+    tags: {regions: [eu, fr], sectors: [public, research]}
     careers_url: https://careers.flatchr.io/company/mercatorocean
     notes: "Flatchr. A handful of offers when checked."
     enabled: false
 
   - name: Welove
+    tags: {regions: [eu], sectors: [tech]}
     careers_url: https://welove.traffit.com/career/
     notes: "Traffit. Polish board, about 15 adverts when checked."
     enabled: false
 
   - name: Broadpeak
+    tags: {regions: [eu, fr], sectors: [telecom, tech]}
     careers_url: https://careers.werecruit.io/en/broadpeak
     notes: "WeRecruit. Four offers when checked."
     enabled: false
 
   - name: Sonaca
+    tags: {regions: [eu], sectors: [aerospace, manufacturing]}
     careers_url: https://lde.tbe.taleo.net/lde01/ats/careers/v2/searchResults?org=SONACA&cws=38
     notes: "Taleo Business Edition. Twelve requisitions when checked."
     enabled: false
 
   - name: Augustiner-Bräu
+    tags: {regions: [eu, dach], sectors: [hospitality]}
     careers_url: https://www.augustiner-braeu.de/unsere-stellenangebote/
     api: https://cs-assets.b-ite.com/augustiner-braeu/jobs-api/main-listing.min.js
     notes: "BITE jobs-api. Fourteen postings when checked."
@@ -4803,6 +5912,11 @@ job_boards:
     enabled: false
     notes: "VC portfolio board (Getro)"
 
+  - name: Valor Capital Group (portfolio)
+    careers_url: https://jobs.valorcapitalgroup.com/jobs
+    provider: getro
+    enabled: false
+    notes: "US–Brazil VC (Getro board)."
   - name: TLV Partners (portfolio)     # Tel Aviv. Early-stage VC; Israeli startups, many hiring in Israel and remote.
     careers_url: https://jobs.tlv.partners/jobs
     provider: getro
@@ -4855,6 +5969,21 @@ job_boards:
     enabled: false
     notes: "Swiss VC portfolio board (Consider)"
 
+  - name: KASZEK (portfolio)
+    careers_url: https://jobs.kaszek.com/jobs
+    provider: consider
+    consider_board: kaszek
+    enabled: false
+    aggregator: true          # portfolio board: many employers under one entry
+    notes: "LatAm VC (Consider board)."
+
+  - name: QED Investors (portfolio)
+    careers_url: https://careers.qedinvestors.com/jobs
+    provider: consider
+    consider_board: qed-investors
+    enabled: false
+    aggregator: true          # portfolio board: many employers under one entry
+    notes: "Fintech VC with a large LatAm portfolio (Consider board)."
   - name: JVP (portfolio)              # Jerusalem. Jerusalem Venture Partners; Israeli portfolio.
     careers_url: https://jobs.jvpvc.com/jobs
     provider: consider
@@ -4897,18 +6026,33 @@ job_boards:
     enabled: false
     notes: "Official Python Software Foundation job board (public RSS feed)"
 
-  # ── Latin America general boards (Computrabajo, Magneto365) ──
-  # Server-rendered search pages, zero-auth, auto-detected from careers_url.
-  # Point careers_url at the search you would run in a browser; the search
-  # path is the only filter these boards offer. Measured 2026-10-23 (one GET
-  # of each page below, 20 postings each). Left `enabled: false`.
+  # ── Latin America — general boards ──────────────────────────────────
+  # Computrabajo runs one site per country; one entry = one country. Edit
+  # searchKeywords to your own targets (a keyword-less walk of the whole board is
+  # impractical), then enable. Server-rendered, reading needs no login (applying
+  # needs a free candidate account); paced at 1.5 s between requests.
 
-  - name: Computrabajo Colombia
-    careers_url: https://co.computrabajo.com/trabajo-de-sistemas
+  - name: Computrabajo — Argentina
+    careers_url: https://ar.computrabajo.com/
+    searchKeywords: [desarrollador, ingeniero]
+    max_pages: 3
     enabled: false
-    notes: "Colombia; other <country>.computrabajo.com hosts are detected but unmeasured. Crawl capped at 3 pages / 15 postings per entry; narrow the search URL."
+    notes: "Edit searchKeywords first. 20 postings/page; location (with modality) on each card."
 
-  - name: Magneto365 Tecnologia
-    careers_url: https://www.magneto365.com/co/trabajos/buscar/tecnologia
+  - name: Computrabajo — México
+    careers_url: https://mx.computrabajo.com/
+    searchKeywords: [desarrollador, ingeniero]
+    max_pages: 3
     enabled: false
-    notes: "Colombia. 'tecnologia' search; swap the last path segment for another search."
+    notes: "Edit searchKeywords first. Other countries: ar mx co cl pe ec uy ve bo cr do gt hn ni pa py sv pr."
+
+  # ── Ukraine — IT boards ─────────────────────────────────────────────
+  # Djinni: postings come from the hiring company or its recruiter (not distinguished); many roles are remote across Europe.
+  # Pick your categories from https://djinni.co/jobs/rss/ (exact names).
+
+  - name: Djinni
+    careers_url: https://djinni.co/jobs/
+    searchKeywords: [DevOps]
+    max_pages: 10
+    enabled: false
+    notes: "Edit searchKeywords to your Djinni categories first. 15 postings/page with employer, location, description and (when published) salary."

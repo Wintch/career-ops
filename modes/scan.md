@@ -252,6 +252,7 @@ Levels are additive — they are executed in order, and results are merged and d
    - If the `location_filter` block is absent, all locations pass (default behavior).
    - Empty location on a posting → passes by default (do not penalize missing data) — **unless** `strict: true` is set AND a restricting tier (`allow`, `block`, or `block_hard`) is configured, in which case an empty location is rejected instead. `strict` exists for a location-restricted sweep over a provider that never returns a location (iCIMS is the common case): without it, every out-of-region posting from that provider silently passes because the restricting tier is never consulted. `strict: true` alone, with no restricting tier, restricts nothing.
    - Any keyword from `block_hard` (like `block`, but `always_allow` cannot override it) matches → reject.
+   - A keyword from `allow_with_relocation` matches and the location or title offers relocation → pass (after `block_hard`, before `block`).
    - Any keyword from `block` present → reject (precedes allow).
    - Empty `allow` → passes (already cleared block).
    - Non-empty `allow` → must match at least one keyword. A US suburb also counts as its metro here ("Round Rock, TX" passes `allow: ["Austin"]`); the block tiers never read the metro.

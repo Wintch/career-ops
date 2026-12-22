@@ -43,7 +43,7 @@ import { makeHttpCtx, isRefusedRedirectError } from './providers/_http.mjs';
 import greenhouse from './providers/greenhouse.mjs';
 import ashby from './providers/ashby.mjs';
 import lever from './providers/lever.mjs';
-import workday from './providers/workday.mjs';
+import workday, { WORKDAY_LOCALE_PREFIX } from './providers/workday.mjs';
 import workable from './providers/workable.mjs';
 import smartrecruiters from './providers/smartrecruiters.mjs';
 import recruitee from './providers/recruitee.mjs';
@@ -368,7 +368,7 @@ export function parseWorkdayHint(company) {
     if (!hostMatch) continue;
     const [, tenant, instance] = hostMatch;
     const cxs = u.pathname.match(/^\/wday\/cxs\/[\w-]+\/([^/?#]+)(?:\/jobs)?(?:\/|$)/);
-    const m = cxs || u.pathname.match(/^\/(?:[a-z]{2}-[A-Z]{2}\/)?([^/?#]+)/);
+    const m = cxs || u.pathname.match(new RegExp(`^\\/${WORKDAY_LOCALE_PREFIX}?([^/?#]+)`));
     if (!m) continue;
     const site = m[1];
     if (clean(tenant) && clean(instance) && clean(site)) {

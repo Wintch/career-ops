@@ -1,0 +1,15 @@
+{
+  "id": "2026-12-22-wintch",
+  "contributor": "wintch",
+  "signed_by": "@wintch",
+  "rows": 13,
+  "source": "community",
+  "origin": "Added by the GitHub account @wintch in the fork Wintch/career-ops through the employer registry inbox, without a manifest of its own.",
+  "no_conflicting_contract": true,
+  "personal_data": false,
+  "exclusive": false,
+  "license": "CC-BY-4.0",
+  "also_permits": ["ODbL-1.0", "CC0-1.0"],
+  "attribution": "Boards contributed by @wintch",
+  "date": "2026-12-22"
+}

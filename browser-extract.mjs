@@ -1116,6 +1116,23 @@ async function fetchBambooHrJd(resolved, url, textCap, timeoutMs) {
   }
 }
 
+async function fetchFreehireJd(resolved, url, textCap, timeoutMs) {
+  try {
+    const job = (await fetchJson(resolved.apiUrl, {
+      headers: { accept: 'application/json', 'user-agent': 'career-ops/freehire-provider' },
+      redirect: 'error',
+      timeoutMs,
+      maxBytes: 1024 * 1024,
+    }))?.data;
+    if (!job || job.closed_at || job.public_slug !== resolved.parts.slug) return null;
+    const text = jdHtmlToText(job.description);
+    if (!text) return null;
+    return { url, title: compactText(jdHtmlToText(job.title), 300), text: compactText(text, textCap) };
+  } catch {
+    return null;
+  }
+}
+
 async function fetchHimalayasJd(_resolved, url, textCap, timeoutMs) {
   const result = await retrieveHimalayasPosting(url, { timeoutMs });
   if (result.publisherStatus !== 'open') return null;
@@ -1146,6 +1163,7 @@ function isJobicyPosting(url) {
  */
 export const JD_FETCHERS = {
   bamboohr: fetchBambooHrJd,
+  freehire: fetchFreehireJd,
   himalayas: fetchHimalayasJd,
   workable: fetchWorkableJd,
   'workable-short': fetchWorkableJd,

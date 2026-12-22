@@ -281,6 +281,18 @@ closedEnglish.result === 'expired' && closedEnglish.code === 'expired_body'
   ? pass('a closed getManfred posting in English -> expired, despite its "Can I apply...?" FAQ button')
   : fail(`closed getManfred posting in English classified ${closedEnglish.result}/${closedEnglish.code}, expected expired/expired_body`);
 
+const closedBumeranUrl = 'https://www.bumeran.com.ar/empleos/devops-engineer-1000000001.html';
+const closedBumeran = classifyLiveness({
+  status: 200,
+  requestedUrl: closedBumeranUrl,
+  finalUrl: closedBumeranUrl,
+  bodyText: `DevOps Engineer\n${'Vas a operar la plataforma y sus despliegues en producción.\n'.repeat(6)}La empresa finalizó este aviso\nEl contenido de este aviso es propiedad del anunciante.`,
+  applyControls: ['Postularme'],
+});
+closedBumeran.result === 'expired' && closedBumeran.code === 'expired_body'
+  ? pass('Bumeran "La empresa finalizó este aviso" -> expired, despite an apply button')
+  : fail(`closed Bumeran posting classified ${closedBumeran.result}/${closedBumeran.code}, expected expired/expired_body`);
+
 console.log('\nliveness-core — the HiringRoom Apply control');
 
 // HiringRoom labels Apply "Postularse", and the walk reads it twice: the button

@@ -50,6 +50,7 @@ All scripts live in the project root as `.mjs` modules. Most are exposed via
 | `node web/scripts/scheduled-jobs-runner.mjs` | `web/scripts/scheduled-jobs-runner.mjs` | Run one due local scheduled scan (normally invoked by the OS scheduler: Task Scheduler, launchd or cron) |
 | `node web/scripts/scheduled-jobs-task.mjs` | `web/scripts/scheduled-jobs-task.mjs` | What the Windows scan task runs: sets the path overrides passed as `--env KEY=VALUE`, then runs the scheduled-jobs runner with its errors appended to `--log` (written by `install-scan-schedule.ps1`) |
 | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File web/scripts/install-scan-schedule.ps1` | `web/scripts/install-scan-schedule.ps1` | Install the 15-minute Windows scheduled-jobs queue worker for the logged-in current user |
+| `npm run scan:navent` | `scan-navent.mjs` | Light-touch Playwright scanner for Bumeran and ZonaJobs (Argentina). Configure `navent_searches` in `portals.yml`; reads `robots.txt` each run, paces navigations, never opens detail pages, stops on a recognized challenge or refusal (HTTP 401/403/429/451/5xx, challenge-page text, repeated failed results calls) without bypassing it; drops postings with no identifiable employer. Flags: `--dry-run`, `--site`, `--keyword`, `--since` |
 | `sh web/scripts/install-scan-schedule.sh` | `web/scripts/install-scan-schedule.sh` | Install the 15-minute scheduled-jobs queue worker on macOS (launchd) or Linux (cron) for the current user |
 | `sh web/scripts/uninstall-scan-schedule.sh` | `web/scripts/uninstall-scan-schedule.sh` | Remove the macOS launchd agent or Linux cron line for the scheduled-jobs queue worker |
 | `node web/scripts/web-service.mjs install` | `web/scripts/web-service.mjs` | Install the web dashboard as a login service for the current user (macOS launchd, Linux `systemd --user`, Windows Task Scheduler). It installs dependencies and builds only when the lockfile, Node version or checkout changed. `--dry-run` prints the definition and changes nothing |
@@ -294,6 +295,26 @@ The default path is `portals.yml`, overridable with `--file` or the `CAREER_OPS_
 **Exit codes:** `0` on every normal run, `1` only if the run itself fails. Unlike `check-table-freshness`, pending fixes in a dry run do **not** fail the run, so this is a maintenance tool rather than a CI gate.
 
 ---
+
+## select-portals
+
+Picks which employers of the example catalog a person's `portals.yml` scans. Every tracked company in `templates/portals.example.yml` carries `tags: {regions: [...], sectors: [...], remote: ...}`; the script turns "where I live and what field I work in" into a deterministic edit of the person's own file, so nobody has to ask an agent to rewrite it (an agent doing that once collapsed a list of 151 companies to 11 unnoticed).
+
+```bash
+node select-portals.mjs --list-tags                                        # the vocabulary the catalog uses
+node select-portals.mjs --regions ar,latam --sectors tech --summary        # plan, writes nothing
+node select-portals.mjs --regions ar,latam --sectors tech --write          # apply to <data root>/portals.yml
+node select-portals.mjs --regions br --sectors media,tech --remote worldwide,friendly --enable-existing --disable-others --write
+node select-portals.mjs --list-roles                                       # role families and their keyword counts
+node select-portals.mjs --regions ar,latam --sectors media --roles graphic-design,video-production --write
+node select-portals.mjs --roles sysadmin-devops                            # titles only, no employers
+```
+
+A company is selected when its sectors meet `--sectors` and (its regions meet `--regions`, or its `remote` level is in `--remote`, default `latam,worldwide`). `friendly` means remote roles exist but each posting's country eligibility still has to be read, so it is opt-in. `regions: [global]` matches only through `remote`. Companies with no `tags` are never selected.
+
+The edit is text-level: comments, order and every line the person wrote stay put. By default it only **adds** selected companies that are missing (copied from the catalog, enabled). A company already in the file but switched off stays off, because the person may have done that on purpose; `--enable-existing` switches those on. `--disable-others` switches off catalog companies that do not match, which is how a person stops scanning a field that is not theirs. Companies the person added themselves are never touched and nothing is deleted. `--write` copies the file to `portals.yml.bak-<timestamp>` first and rerunning is a no-op. **Roles.** The roles a person keeps come from `title_filter`, not from the employers, so `--roles` appends a family's keywords (`templates/role-families.yml`: sysadmin-devops, ai-ml, graphic-design, ui-ux-design, video-production, games-dev, games-art, xr, qa-testing, it-support, security, data, software-dev; English and Spanish titles) to `title_filter.positive`. It only adds: a keyword already there (compared without its `word:` or `stem:` prefix, ignoring case) is skipped, and nothing in the filter is edited or removed. A multi-line flow list is refused rather than guessed at. `--regions` and `--sectors` go together; `--roles` works with or without them.
+
+Zero network, zero LLM.
 
 ## audit-portals
 
@@ -1369,11 +1390,23 @@ node scan-ats-full.mjs --include-blacklisted   # audit blacklist matches instead
 node scan-ats-full.mjs --md-out notes/scans    # also write a dated markdown digest
 npm run scan:seeds                             # probe VC portfolio seed companies (--seeds yc,a16z)
 npm run scan:yc                                # Y Combinator portfolio only (--seeds yc)
+npm run scan:yc:hiring                         # YC companies flagged as hiring, plus the paced yc-jobs fallback (--seeds yc --hiring-only)
 ```
 
 `--seeds <list>` fetches comma-separated VC portfolio sources (e.g. `yc,a16z`)
 and probes those companies via the ATS providers instead of (or in addition
-to) the directory walk. Other flags: `--verbose`, `--json`, `--include-undated`,
+to) the directory walk.
+
+`--hiring-only` restricts a seed scan to companies the source itself flags as
+hiring. For YC that is the `isHiring` badge in the public company API, which
+cuts the probe set by roughly 8x; sources with no such signal (a16z) are not
+filtered. A YC company flagged as hiring whose Greenhouse/Lever/Ashby probe
+fails or comes back empty falls back to its YC jobs page (the `yc-jobs`
+provider) — only with `--hiring-only`, paced (at most 2 requests in flight to
+www.ycombinator.com, 250 ms sleep after each) — whose relative age ("2 months") is converted into `postedAt`, so
+those postings survive the recency filter. `npm run scan:yc` is unchanged
+(whole portfolio, no YC jobs-page requests); `npm run scan:yc:hiring` adds
+`--hiring-only`, which is ignored with a warning unless `--seeds` is set. Other flags: `--verbose`, `--json`, `--include-undated`,
 `--shuffle`.
 
 `--resume` continues an interrupted sweep from its checkpoint, and refuses when

@@ -48,6 +48,7 @@
  *   node scan-ats-full.mjs --since 7            # postings from the last 7 days
  *   node scan-ats-full.mjs --ats greenhouse,workday  # subset of sources
  *   node scan-ats-full.mjs --history-seeds --ats successfactors # scan history-derived boards
+ *   node scan-ats-full.mjs --seeds yc --hiring-only # YC portfolio: only companies YC flags as hiring (~8x fewer requests)
  *   node scan-ats-full.mjs --limit 200          # max companies per ATS (default: all)
  *   node scan-ats-full.mjs --dry-run            # preview without writing files
  *   node scan-ats-full.mjs --liveness           # Playwright-verify matches before writing
@@ -70,13 +71,14 @@ import { loadYaml } from './lib/yaml-document.mjs';
 import { ignoredSettings, warnIgnoredSettings } from './lib/scan-settings.mjs';
 import { renameSyncWithRetry, writeFileAtomic } from './tracker-utils.mjs';
 
-import { makeHttpCtx, fetchJson, fetchText, fetchTextHead, fetchTextStream } from './providers/_http.mjs';
+import { makeHttpCtx, fetchJson, fetchText, fetchTextHead, fetchTextStream, sleep } from './providers/_http.mjs';
 import { createPaceMeter, paceMeterWaitedMs, withConnectionScope, withAbortScope } from './providers/_connection-scope.mjs';
 import { isResolverFailure, dnsPacingStats } from './providers/_dns-cache.mjs';
 import { configureHostPacing, hostPacingStats } from './providers/_host-pacing.mjs';
 import greenhouse from './providers/greenhouse.mjs';
 import lever from './providers/lever.mjs';
 import ashby from './providers/ashby.mjs';
+import ycJobs, { parseYcSlug } from './providers/yc-jobs.mjs';
 import workday, { WORKDAY_CONCURRENCY, WORKDAY_TRUNCATED_REASON } from './providers/workday.mjs';
 import icims from './providers/icims.mjs';
 import bamboohr from './providers/bamboohr.mjs';
@@ -92,6 +94,7 @@ import { printScanSummaryHeader } from './lib/scan-summary-marker.mjs';
 import { SEED_SOURCES, toPortalEntries } from './seeds/vc-portfolios.mjs';
 import { validateFlags, flagValue, hasFlag } from './lib/cli-flags.mjs';
 import { isMainModule } from './lib/is-main-module.mjs';
+import { openPool } from './lib/postings-pool.mjs';
 import { EMPTY_BOARD_RECHECK_DAYS, emptyBoardRestorer, loadEmptyBoards, recordEmptyBoard, saveEmptyBoards, shouldSkipEmptyBoard } from './empty-boards.mjs';
 import { boardKey, boardRestorer, loadDeadBoards, recordBoardFailure, recordBoardResult, saveDeadBoards, shouldSkipDeadBoard } from './dead-boards.mjs';
 import { getCareerOpsRoot } from './path-resolver.mjs';
@@ -137,6 +140,9 @@ const CONCURRENCY = 20;
 // after a cooldown with no change to the dataset. The boards were never dead —
 // they were refused, and the matches on them were silently missed.
 const SINGLE_HOST_CONCURRENCY = 6;
+// yc-jobs fallback (--seeds yc --hiring-only): one host, kept well below the cap.
+const YC_FALLBACK_CONCURRENCY = 2;
+const YC_FALLBACK_DELAY_MS = 250;
 // recruiting.paylocity.com is also one host for every board, but throttles far
 // earlier: at SINGLE_HOST_CONCURRENCY a full sweep got HTTP 429 on 9,052 of
 // 10,252 boards. The provider retries a 429 with backoff; this keeps the sweep
@@ -787,19 +793,20 @@ export const SOURCES = {
 // ── CLI args ────────────────────────────────────────────────────────
 
 const KNOWN_FLAGS = [
-  '--since', '--limit', '--ats', '--vendors', '--skip-vendors', '--seeds', '--history-seeds', '--probe-unknown-hosts', '--dry-run', '--liveness',
-  '--verbose', '--md-out', '--json', '--include-undated', '--include-blacklisted',
+  '--since', '--limit', '--ats', '--vendors', '--skip-vendors', '--seeds', '--hiring-only', '--history-seeds', '--probe-unknown-hosts', '--dry-run', '--liveness',
+  '--verbose', '--md-out', '--pool', '--json', '--include-undated', '--include-blacklisted',
   '--shuffle', '--resume', '--resume-if-compatible', '--help', '-h',
 ];
 
 // Flags that consume the next argv token as a value (space-separated form —
 // the `--flag=value` form is self-contained and never needs this).
-const VALUE_FLAGS = ['--since', '--limit', '--ats', '--vendors', '--skip-vendors', '--seeds', '--md-out'];
+const VALUE_FLAGS = ['--since', '--limit', '--ats', '--vendors', '--skip-vendors', '--seeds', '--md-out', '--pool'];
 
 const USAGE = `Usage:
   node scan-ats-full.mjs                      # scan all ATS directories, last 3 days
   node scan-ats-full.mjs --since 7            # postings from the last 7 days
   node scan-ats-full.mjs --ats greenhouse,workday  # subset of sources
+  node scan-ats-full.mjs --seeds yc --hiring-only # YC portfolio: only companies YC flags as hiring; adds a paced yc-jobs fallback
   node scan-ats-full.mjs --vendors paylocity   # same as --ats: only these sources
   node scan-ats-full.mjs --skip-vendors paylocity # every source except these
   node scan-ats-full.mjs --history-seeds       # also scan boards from local application history
@@ -811,6 +818,7 @@ const USAGE = `Usage:
   node scan-ats-full.mjs --include-blacklisted # audit: let data/blacklist.md matches through, annotated
   node scan-ats-full.mjs --verbose            # log per-board fetch failures
   node scan-ats-full.mjs --md-out <dir>       # also write a dated markdown digest to <dir>
+  node scan-ats-full.mjs --pool <dir>         # also record every posting read in <dir> (CAREER_OPS_POOL_DIR), for pool-derive.mjs
   node scan-ats-full.mjs --resume             # continue an interrupted sweep from its checkpoint
   node scan-ats-full.mjs --resume-if-compatible # resume when it matches; otherwise start fresh
   node scan-ats-full.mjs --help               # print this usage block and exit`;
@@ -945,6 +953,9 @@ export function parseArgs(argv) {
     process.exit(1);
   }
   const historySeeds = args.includes('--history-seeds');
+  if (args.includes('--hiring-only') && seeds.length === 0) {
+    console.error('Warning: --hiring-only only applies to --seeds runs and is ignored here.');
+  }
   const historyOnly = ats.filter(a => !SOURCES[a]);
   if (!historySeeds && historyOnly.length) {
     throw new Error(
@@ -961,10 +972,12 @@ export function parseArgs(argv) {
     historySeeds,
     probeUnknownHosts: args.includes('--probe-unknown-hosts') && historySeeds,
     seeds,
+    hiringOnly: args.includes('--hiring-only'),
     dryRun: args.includes('--dry-run'),
     liveness: args.includes('--liveness'),
     verbose: args.includes('--verbose'),
     mdOut: valueOf('--md-out'),
+    pool: valueOf('--pool') || process.env.CAREER_OPS_POOL_DIR || null,
     json: args.includes('--json'),
     includeUndated: args.includes('--include-undated'),
     includeBlacklisted: args.includes('--include-blacklisted'),
@@ -1715,12 +1728,17 @@ export async function runSeedScan(seedId, opts, ctx, seenUrls, label, idCaches, 
     return [];
   }
 
+  // --hiring-only: drop companies the source itself flags as not hiring (YC's
+  // `isHiring` badge). Sources with no such signal (hiring === undefined) are
+  // kept whole. Applied before --limit so the cap counts only probed companies.
+  const pool = opts.hiringOnly ? companies.filter((c) => c.hiring !== false) : companies;
+
   // Apply the --limit cap here too (by slug, consistent with sampleCompanies).
-  const capped = opts.limit < companies.length
+  const capped = opts.limit < pool.length
     ? (opts.shuffle
-      ? (() => { const c = companies.slice(); for (let i = c.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [c[i], c[j]] = [c[j], c[i]]; } return c.slice(0, opts.limit); })()
-      : companies.slice(0, opts.limit))
-    : companies;
+      ? (() => { const c = pool.slice(); for (let i = c.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [c[i], c[j]] = [c[j], c[i]]; } return c.slice(0, opts.limit); })()
+      : pool.slice(0, opts.limit))
+    : pool;
 
   const cutoff = Date.now() - opts.sinceDays * 86_400_000;
   const offers = sink ?? [];
@@ -1738,19 +1756,51 @@ export async function runSeedScan(seedId, opts, ctx, seenUrls, label, idCaches, 
     try { hostKey = new URL(entry.careers_url).hostname.toLowerCase(); } catch { hostKey = p.id || 'unknown'; }
     return withHostSlot(hostKey, () => p.fetch(entry, withIdCache(ctx, idCaches, p)));
   };
+  const withYcSlot = createKeyedLimiter(YC_FALLBACK_CONCURRENCY);
 
   await parallelEach(capped, CONCURRENCY, async (company) => {
-    let probe;
+    const candidates = toPortalEntries(company);
+    // YC companies flagged as hiring also have a guaranteed jobs page on YC's
+    // own board, so they are never a dead end when no public ATS board matches.
+    // Opt-in via --hiring-only so a plain `--seeds yc` run keeps its request
+    // profile; the slug gate is yc-jobs' own parser.
+    const ycUrl = `https://www.workatastartup.com/companies/${company.slug}`;
+    const ycFallback = Boolean(opts.hiringOnly) && seedId === 'yc' && company.hiring === true
+      && parseYcSlug(ycUrl) !== null;
+
+    let probe = { found: false };
+    let fetchError = null;
     try {
-      probe = await probeSeedBoards(toPortalEntries(company), SEED_PROVIDERS, fetchBoard);
+      probe = await probeSeedBoards(candidates, SEED_PROVIDERS, fetchBoard);
     } catch (err) {
+      fetchError = err;
+    }
+    if ((fetchError || !probe.found || probe.jobs.length === 0) && ycFallback) {
+      const ycEntry = { name: candidates[0]?.name ?? company.name, careers_url: ycUrl };
+      try {
+        // One host, so the fallback is paced: at most YC_FALLBACK_CONCURRENCY
+        // requests in flight, with a short shared sleep after each.
+        const jobs = await withYcSlot('www.ycombinator.com', async () => {
+          try {
+            return await ycJobs.fetch(ycEntry, ctx);
+          } finally {
+            await sleep(YC_FALLBACK_DELAY_MS, ctx);
+          }
+        });
+        probe = { found: true, provider: ycJobs, entry: ycEntry, jobs };
+        fetchError = null;
+      } catch (err) {
+        fetchError = fetchError || err;
+      }
+    }
+    if (fetchError) {
       errors++;
       if (progress) progress.errors++;
-      if (isRateLimitedBoardError(err)) {
+      if (isRateLimitedBoardError(fetchError)) {
         rateLimitedBoards++;
         if (progress) progress.rateLimitedBoards++;
       }
-      if (opts.verbose) console.error(`  ✗ ${seedId}/${company.name}: ${err.message}`);
+      if (opts.verbose) console.error(`  ✗ ${seedId}/${company.name}: ${fetchError.message}`);
       return;
     }
     if (!probe.found) {
@@ -1774,7 +1824,8 @@ export async function runSeedScan(seedId, opts, ctx, seenUrls, label, idCaches, 
         titleFilterConfig: opts.titleFilterConfig,
         employmentTypeGate: opts.employmentTypeGate,
       })) continue;
-      // provider is always one of SEED_PROVIDERS (greenhouse/lever/ashby) here —
+      // provider is one of SEED_PROVIDERS (greenhouse/lever/ashby) or the yc-jobs
+      // fallback here —
       // none currently define dedupKey, so this is the same seenJobKey
       // behavior as before; kept via the shared helper so the two dedup sites
       // in this file can't quietly drift apart (#3439).
@@ -2273,6 +2324,13 @@ async function main() {
   // recheck window against using the local day (#3070). Stamping it in UTC put
   // the two sides of that comparison on different clocks.
   const date = localToday();
+  // Opt-in (--pool / CAREER_OPS_POOL_DIR): every posting read is also written to a
+  // shared pool BEFORE the title, location or domain filter drops it, so other
+  // people's lists can be built from this one sweep (lib/postings-pool.mjs).
+  // A dry run keeps its promise of leaving no trace.
+  const pool = opts.pool && !opts.dryRun
+    ? openPool(path.resolve(opts.pool), { today: date, keyOf: (job, source) => dedupTokenFor(job, providerForSource(source)) })
+    : null;
 
   // Same defensive default as completedSources/counters below: a version-1
   // checkpoint that lost its offers array would otherwise set this to undefined
@@ -2844,6 +2902,7 @@ async function main() {
           if (typeof source.provider.fetchListing === 'function') {
             const listing = await source.provider.fetchListing(entry, sourceCtx);
             if (!listingMayMatch(listing, { cutoff, titleFilter, companySlug: entry.name })) {
+              pool?.addAll(name, entry.name, listing, cutoff);
               if (!opts.includeUndated) {
                 const undated = undatedInListing(listing, cutoff);
                 droppedNoDate += undated;
@@ -2857,6 +2916,9 @@ async function main() {
             }
           }
           const jobs = await source.provider.fetch(entry, entryFetchCtx(sourceCtx, entry, titleFilter));
+          // Before the domain gate and processJobs: the pool is what the sweep SAW,
+          // not what this person's filters kept.
+          pool?.addAll(name, entry.name, jobs, cutoff);
           undoDeadBoard();
           recordBoardResult(deadBoards, name, deadBoard, 200);
           if (emptyBoards) {
@@ -2957,6 +3019,9 @@ async function main() {
         progress(`  ${done}/${entries.length} scanned, ${newOffers.length} total matches\r`);
       }
       if (done % CHECKPOINT_EVERY === 0 && !opts.dryRun) {
+        // Same moment as the checkpoint, so a resume never replays a board whose
+        // postings were still only in memory.
+        try { pool?.flush(); } catch { /* the pool is a by-product; never fail the sweep over it */ }
         flushBoardStores();
         // So a sweep that dies later keeps the ids it resolved so far.
         void saveProviderIdCacheBestEffort(idCaches);
@@ -3012,6 +3077,7 @@ async function main() {
           await boardScope(source, `${name}/${entry.name} (retry)`, COMPANY_TIMEOUT_MS, async (signal) => {
             retrySignal = signal;
             const jobs = await source.provider.fetch(entry, entryFetchCtx(sourceCtx, entry, titleFilter));
+            pool?.addAll(name, entry.name, jobs, cutoff);
             recordBoardResult(deadBoards, name, boardKey(entry), 200);
             // Where a board deferred by the parallel sweep is actually decided.
             // A board the sweep already admitted is never gated here, and one
@@ -3058,6 +3124,7 @@ async function main() {
     totalErrors += errors;
     totalRateLimitedBoards += rateLimitedBoards;
     totalRetiredBoardsSkipped += deadBoardsSkipped;
+    try { pool?.flush(); } catch { /* by-product, see above */ }
     // Correct the outage tail before the phase folds and before the cache
     // save. A stop during that save reads the folded totals as they stand.
     const folded = foldSourceScan({
@@ -3206,6 +3273,10 @@ async function main() {
       ? ` (incl. ${noDateSkipJobs} from ${noDateSkipCompanies} workday companies with no postedOn)`
       : '';
     log(`Undated dropped: ${droppedNoDate}${breakdown}${opts.includeUndated ? '' : '. Use --include-undated to keep'}`);
+  }
+  if (pool) {
+    try { pool.flush(); } catch { /* by-product, see above */ }
+    log(`Pool:               +${pool.stats.added} new postings (${pool.stats.baseline} from boards seen for the first time), ${pool.stats.known} already known, ${pool.size()} in the pool`);
   }
   if (blacklist.size > 0) {
     if (opts.includeBlacklisted) {

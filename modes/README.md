@@ -32,7 +32,7 @@ table in `AGENTS.md` (mirrored in `CLAUDE.md`).
 | `cover.md` | `cover` | Cover letter generator |
 | `email.md` | `email` | Application email drafts (draft-only) |
 | `proposal.md` | `proposal` | Job/Upwork proposal drafts as markdown files (draft-only; never submits) |
-| `contacto.md` | `contacto` | LinkedIn outreach messages |
+| `contacto.md` | `contacto` | LinkedIn outreach messages; greeting opener; public "looking for X" search post with readiness checklist and launch plan |
 | `deep.md` | `deep` | Deep company-research prompt |
 | `gambit.md` | `gambit` | Create-a-role pitch for a role the company has not posted (records `Speculative`) |
 | `interview.md` | `interview` | Interactive profile & CV onboarding |
@@ -43,6 +43,7 @@ table in `AGENTS.md` (mirrored in `CLAUDE.md`).
 | `offer-prep.md` | `offer-prep` | Contract reading companion (offer stage) |
 | `followup.md` | `followup` | Follow-up cadence tracker |
 | `reply-watch.md` | `reply-watch` | Classify employer replies, reconcile tracker |
+| `watch.md` | `watch` | Local-only watchlist of hand-picked companies: staff size, leader tenure, stack signals, employee-review notes, with a refresh changelog |
 | `outcome.md` | `outcome` | Record application outcome & archive artifacts |
 | `tracker.md` | `tracker` | Applications tracker overview |
 | `patterns.md` | `patterns` | Rejection pattern detector |
